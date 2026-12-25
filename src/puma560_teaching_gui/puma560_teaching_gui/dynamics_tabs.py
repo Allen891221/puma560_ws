@@ -6,6 +6,12 @@
   - 建構時傳入主視窗 win，目前姿態一律由 win.q_rad() 取得，不另存關節角
   - refresh(q)：姿態改變時由主視窗的 update_all() 呼叫
 """
+import os
+import signal
+import subprocess
+import tempfile
+import time
+
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
@@ -235,10 +241,8 @@ class SimWorker(QtCore.QThread):
             self.failed.emit('%s: %s' % (type(e).__name__, e))
 
 
-class TorquePlot(QtWidgets.QWidget):
-    """力矩拆解圖；沒有安裝 matplotlib 時只顯示提示，不影響其他功能。"""
-    LINES = [('inertia', '慣性項', '#257de0', '--'), ('velocity', '速度項', '#f47230', '-.'),
-             ('gravity', '重力項', '#00b894', ':'), ('total', '總和（控制器輸出）', '#191919', '-')]
+class Plot(QtWidgets.QWidget):
+    """內嵌 matplotlib 圖；沒有安裝時只顯示提示，不影響其他功能。"""
 
     def __init__(self):
         super().__init__()
@@ -250,7 +254,7 @@ class TorquePlot(QtWidgets.QWidget):
             from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg
             from matplotlib.figure import Figure
         except ImportError:
-            lay.addWidget(QtWidgets.QLabel('未安裝 matplotlib，無法顯示力矩圖。'))
+            lay.addWidget(QtWidgets.QLabel('未安裝 matplotlib，無法顯示圖。'))
             return
         matplotlib.rcParams['font.family'] = ['Noto Sans CJK JP', 'DejaVu Sans']
         matplotlib.rcParams['axes.unicode_minus'] = False
@@ -260,6 +264,12 @@ class TorquePlot(QtWidgets.QWidget):
         # 滾輪留給分頁捲動
         self.canvas.wheelEvent = lambda e: e.ignore()
         lay.addWidget(self.canvas)
+
+
+class TorquePlot(Plot):
+    """力矩拆解圖。"""
+    LINES = [('inertia', '慣性項', '#257de0', '--'), ('velocity', '速度項', '#f47230', '-.'),
+             ('gravity', '重力項', '#00b894', ':'), ('total', '總和（控制器輸出）', '#191919', '-')]
 
     def draw(self, terms, joint, T):
         if self.canvas is None:
@@ -569,3 +579,294 @@ class ControlTab(_ScrollTab):
         if self.worker is not None:
             self.worker.cancelled = True
             self.worker.wait()
+
+
+# =====================================================================
+# 重力補償（在另一個獨立的 Gazebo 執行 dynamics.launch.py）
+# =====================================================================
+class DriftPlot(Plot):
+    """關節 2、3 相對起始姿態的偏移；每個補償比例一條線。"""
+    STYLES = [('#257de0', '-'), ('#f47230', '--'), ('#00b894', '-.'), ('#191919', ':')]
+
+    def draw(self, runs, seconds):
+        if self.canvas is None:
+            return
+        self.fig.clear()
+        axes = self.fig.subplots(1, 2, sharey=True)
+        lo, hi = -1.0, 1.0            # 至少 ±1°，避免把 0.001° 的變化放大成整張圖
+        for c, ax in enumerate(axes):
+            for k, run in enumerate(runs):
+                color, ls = self.STYLES[k % len(self.STYLES)]
+                a = np.array(run['data']).reshape(-1, 7)
+                d = a[:, 2 + c] - run['q0'][1 + c]
+                lo, hi = min([lo, *d]), max([hi, *d])
+                ax.plot(a[:, 0], d, color=color, ls=ls, lw=1.8, label='s = %g' % run['scale'])
+            ax.set_xlim(0, seconds)
+            ax.set_title('關節 %d' % (c + 2), fontsize=9, loc='left')
+            ax.set_xlabel('放開後時間 (s)', fontsize=9)
+            ax.tick_params(labelsize=8)
+            ax.grid(color='#e6e6e6')
+            ax.spines[['top', 'right']].set_visible(False)
+        axes[0].set_ylim(lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo))
+        axes[0].set_ylabel('偏移 (°)', fontsize=9)
+        if runs:
+            self.fig.legend(*axes[0].get_legend_handles_labels(), loc='outside upper center',
+                            ncol=4, fontsize=8, frameon=False)
+        self.canvas.draw_idle()
+
+
+class GravityTab(_ScrollTab):
+    """選姿態與補償比例 → 啟動獨立的 Gazebo → 即時畫出 θ2、θ3 的偏移。
+
+    教學模式的 Gazebo 沒有重力、關節是位置控制，不能直接用來做這個實驗。這裡以另一組
+    ROS_DOMAIN_ID 與 IGN_PARTITION 啟動 dynamics.launch.py，兩邊的 topic 不會互相干擾。
+    關節角由補償節點寫到 launch 的輸出檔，再由計時器讀取。
+    """
+    SECONDS = 5.0             # 比較與畫圖的時間長度
+    START_TIMEOUT = 60.0      # 等待手臂放開的上限（實際秒數）
+    MAX_RUNS = 4
+    POSES = [('計畫姿態 (0,−30,30,0,45,0)', (0, -30, 30, 0, 45, 0)),
+             ('補充姿態 (0,−30,120,0,45,0)', (0, -30, 120, 0, 45, 0))]
+
+    def __init__(self, win, font):
+        super().__init__(win, font)
+        self.model = PumaDynamics(win.robot)
+        self.runs = []                     # {'q0', 'scale', 'data': [[t, q1..q6], ...]}
+        self.proc = self.log = None
+        self.stopping = self.finished = False
+        self.timer = QtCore.QTimer(self)
+        self.timer.setInterval(100)
+        self.timer.timeout.connect(self._poll)
+
+        self.inputs = QtWidgets.QWidget()
+        g = QtWidgets.QGridLayout(self.inputs)
+        g.setContentsMargins(0, 0, 0, 0)
+        self.pose_combo = QtWidgets.QComboBox()
+        self.pose_combo.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        self.pose_combo.addItem('目前姿態（拉桿）', None)
+        for name, q in self.POSES:
+            self.pose_combo.addItem(name, q)
+        self.pose_combo.currentIndexChanged.connect(lambda _: self._show_G())
+        self.scale_spin = QtWidgets.QDoubleSpinBox()
+        self.scale_spin.setRange(0.0, 1.2)
+        self.scale_spin.setSingleStep(0.1)
+        self.scale_spin.setValue(1.0)
+        self.scale_spin.setToolTip('τ = s·G(Θ)：0 = 不補償、1 = 完全補償')
+        self.window_check = QtWidgets.QCheckBox('開啟 Gazebo 視窗')
+        self.window_check.setChecked(True)
+        g.addWidget(QtWidgets.QLabel('起始姿態'), 0, 0)
+        g.addWidget(self.pose_combo, 0, 1, 1, 3)
+        g.addWidget(QtWidgets.QLabel('補償比例 s'), 1, 0)
+        g.addWidget(self.scale_spin, 1, 1)
+        for c, s in enumerate((0.0, 0.8, 1.0)):
+            b = QtWidgets.QPushButton('%g' % s)
+            b.setMaximumWidth(50)
+            b.clicked.connect(lambda _=False, v=s: self.scale_spin.setValue(v))
+            g.addWidget(b, 1, 4 + c)
+        g.addWidget(self.window_check, 0, 4, 1, 3)
+        g.setColumnStretch(1, 1)
+        self.box.addWidget(self.inputs)
+        self.G_lab = QtWidgets.QLabel()
+
+        line = QtWidgets.QHBoxLayout()
+        self.start_btn = QtWidgets.QPushButton('開始')
+        self.stop_btn = QtWidgets.QPushButton('停止')
+        self.clear_btn = QtWidgets.QPushButton('清除結果')
+        for b, f in ((self.start_btn, self.start), (self.stop_btn, self.stop), (self.clear_btn, self.clear)):
+            b.clicked.connect(lambda _=False, fn=f: fn())
+            line.addWidget(b)
+        line.addSpacing(10)
+        line.addWidget(self.G_lab)
+        line.addStretch(1)
+        self.box.addLayout(line)
+        self.msg_lab = QtWidgets.QLabel()
+        self.msg_lab.setWordWrap(True)
+        self.box.addWidget(self.msg_lab)
+        self.res_lab = QtWidgets.QLabel()
+        self.box.addWidget(self.res_lab)
+        self.plot = DriftPlot()
+        if self.plot.canvas is not None:
+            self.plot.canvas.setMinimumHeight(210)
+        self.box.addWidget(self.plot)
+        self.note('會另外開一個有重力、關節為力矩控制的 Gazebo，教學用的手臂不受影響。放開前先把手臂帶回'
+                  '起始姿態，放開後沒有位置回授。只驗證靜態重力項 G(Θ)，沒有驗證 M 和 V；'
+                  '垂下的快慢受 URDF 的阻尼與速度上限影響，不代表實機。')
+        self.box.addStretch(1)
+        self._message('選姿態與比例後按「開始」。同一姿態的結果會疊在一起比較。')
+        self._redraw()
+        self._update_buttons()
+
+    # ---- 顯示 ----
+    @property
+    def running(self):
+        return self.proc is not None
+
+    def _message(self, text, error=False):
+        self.msg_lab.setText(text)
+        self.msg_lab.setStyleSheet('color: #b00000; font-weight: bold;' if error else '')
+
+    def _update_buttons(self):
+        self.inputs.setEnabled(not self.running)
+        self.start_btn.setEnabled(not self.running)
+        self.clear_btn.setEnabled(not self.running and bool(self.runs))
+        self.stop_btn.setEnabled(self.running and not self.stopping)
+
+    def pose_deg(self):
+        q = self.pose_combo.currentData()
+        return [float(v) for v in (self.win.q_deg if q is None else q)]
+
+    def refresh(self, _q):
+        self._show_G()
+
+    def _show_G(self):
+        G = self.model.G(np.radians(self.pose_deg()))
+        self.G_lab.setText('G2 = %s、G3 = %s N·m' % (_num(G[1], '%.2f'), _num(G[2], '%.2f')))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.plot_dirty:
+            self._draw_plot()
+
+    def _draw_plot(self):
+        """分頁沒有顯示時先不畫，等切換過來再畫：畫圖約需 0.1 秒，會拖慢其他分頁的計算與播放。"""
+        self.plot_dirty = not self.isVisible()
+        if not self.plot_dirty:
+            self.plot.draw(self.runs, self.SECONDS)
+
+    def _redraw(self):
+        self._draw_plot()
+        lines = []
+        for run in self.runs:
+            if run['data']:
+                d = np.abs(np.array(run['data'])[:, 1:] - run['q0']).max(axis=0)
+                lines.append('s = %g：θ2 %.3f°、θ3 %.3f°' % (run['scale'], d[1], d[2]))
+        if lines:
+            lines.insert(0, '5 秒內最大偏移，起始姿態 (%s)°' % ', '.join('%g' % round(v, 2) for v in self.runs[0]['q0']))
+        self.res_lab.setText('\n'.join(lines))
+
+    def clear(self):
+        if not self.running:
+            self.runs = []
+            self._redraw()
+            self._update_buttons()
+
+    # ---- 執行 ----
+    def _command(self, pose, scale):
+        return ['ros2', 'launch', 'puma560_gazebo', 'dynamics.launch.py', 'live:=true',
+                'headless:=%s' % ('false' if self.window_check.isChecked() else 'true'),
+                'scale:=%g' % scale, 'initial_deg:=' + ' '.join('%.4f' % v for v in pose)]
+
+    def start(self):
+        if self.running:
+            return
+        pose, scale = self.pose_deg(), round(self.scale_spin.value(), 3)
+        if self.runs and np.abs(np.array(self.runs[0]['q0']) - pose).max() > 1e-3:
+            self.runs = []                 # 姿態不同，不能疊在一起比較
+        self.runs = [r for r in self.runs if r['scale'] != scale][-(self.MAX_RUNS - 1):]
+        env = dict(os.environ, OPENBLAS_NUM_THREADS='1', IGN_PARTITION='puma560_gravity_gui_%d' % os.getpid())
+        # Linux 可用的 domain 為 0～101；和教學模式錯開即可
+        env['ROS_DOMAIN_ID'] = str((int(env.get('ROS_DOMAIN_ID') or 0) + 41) % 102)
+        self.log = tempfile.TemporaryFile('w+b')
+        try:
+            self.proc = subprocess.Popen(self._command(pose, scale), env=env, stdout=self.log,
+                                         stderr=subprocess.STDOUT, start_new_session=True)
+        except OSError as e:
+            self.log.close()
+            self._message('無法啟動：%s' % e, error=True)
+            return
+        self.runs.append({'q0': pose, 'scale': scale, 'data': []})
+        self.read_pos, self.tail, self.lines = 0, b'', []
+        self.stopping = self.finished = False
+        self.t_start = self.t_draw = time.monotonic()
+        self._message('啟動 Gazebo 中（約十秒）…')
+        self._redraw()
+        self._update_buttons()
+        self.timer.start()
+
+    def _read_lines(self):
+        """讀取輸出檔新增的完整行。子行程共用同一個檔案位置，所以用 pread，不移動它。"""
+        chunk = os.pread(self.log.fileno(), 1 << 20, self.read_pos)
+        self.read_pos += len(chunk)
+        *lines, self.tail = (self.tail + chunk).split(b'\n')
+        return [v.decode('utf-8', 'replace') for v in lines]
+
+    def _poll(self):
+        run, got = self.runs[-1], False
+        for text in self._read_lines():
+            words = text.split()
+            if 'LIVE' in words:
+                v = [float(x) for x in words[words.index('LIVE') + 1:]]
+                if len(v) == 7 and v[0] <= self.SECONDS + 1e-6:
+                    run['data'].append(v)
+                    got = True
+                elif len(v) == 7:
+                    self.finished = True
+            else:
+                self.lines = (self.lines + [text])[-200:]
+                if '準備中' in text and not self.stopping:
+                    self._message('準備中：把手臂帶回起始姿態…')
+        if self.stopping:
+            if self.proc.poll() is not None or time.monotonic() > self.t_kill:
+                self._end()
+            return
+        if got:
+            self._message('已放開，補償比例 s = %g：%.1f / %g 秒' % (run['scale'], run['data'][-1][0], self.SECONDS))
+            if time.monotonic() - self.t_draw > 0.4:      # 重畫較慢，不必每次輪詢都畫
+                self.t_draw = time.monotonic()
+                self._redraw()
+        if self.proc.poll() is not None:
+            self._end()
+        elif self.finished:
+            if self.t_draw:
+                self.t_draw = 0.0
+                self._redraw()             # 補上最後一段
+            if self.window_check.isChecked():
+                self._message('完成 %g 秒的記錄。Gazebo 保持開啟，看完按「停止」。' % self.SECONDS)
+            else:
+                self.stop()
+        elif not run['data'] and time.monotonic() - self.t_start > self.START_TIMEOUT:
+            self.stop()
+
+    def stop(self):
+        """先送 SIGINT 讓 launch 正常結束，2 秒後仍在執行就強制關閉（見 _poll）。"""
+        if self.running and not self.stopping:
+            self.stopping = True
+            self.t_kill = time.monotonic() + 2.0
+            self._signal(signal.SIGINT)
+            self._message('關閉 Gazebo 中…')
+            self._update_buttons()
+
+    def _signal(self, sig):
+        try:
+            os.killpg(self.proc.pid, sig)      # 只影響本分頁啟動的 process group
+        except ProcessLookupError:
+            pass
+
+    def _end(self):
+        self.timer.stop()
+        self._signal(signal.SIGKILL)           # Gazebo 有時不理會 SIGINT；確保沒有殘留
+        self.proc.wait()
+        self.proc = None
+        self.log.close()
+        run = self.runs[-1]
+        if run['data'] and self.finished:
+            self._message('完成。可以改變比例再做一次，和目前結果比較。')
+        elif self.stopping and time.monotonic() - self.t_start < self.START_TIMEOUT:
+            self._message('已停止。' + ('結果只包含停止前的資料。' if run['data'] else ''))
+        else:
+            errors = [t for t in self.lines if 'Error' in t or 'not found' in t or '[ERROR]' in t]
+            self._message('實驗沒有完成：' + (errors[-1] if errors else 'Gazebo 已關閉或啟動逾時。'), error=True)
+        if not run['data']:
+            self.runs.pop()
+        self._redraw()
+        self._update_buttons()
+
+    def shutdown(self):
+        """關閉視窗前呼叫：結束本分頁啟動的 Gazebo。"""
+        if self.running:
+            self._signal(signal.SIGINT)
+            try:
+                self.proc.wait(2.0)
+            except subprocess.TimeoutExpired:
+                pass
+            self._end()

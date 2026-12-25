@@ -12,7 +12,7 @@ PUMA560 正向運動學教學 GUI（PyQt5 + rclpy）
   6. 驗證區：tf2 查詢 link_0 → link_6，與 DH 公式比較
   7. 工具中心點 TCP、θ5 奇異點提示
   8. 反向運動學面板：以目前 ⁰₆T 或「手動輸入的 ⁰₆T」反解全部 8 組解，點選即套用
-  9. Jacobian 與靜力、動力學、軌跡與控制分頁（見 dynamics_tabs.py）
+  9. Jacobian 與靜力、動力學、軌跡與控制、重力補償分頁（見 dynamics_tabs.py）
 """
 import math
 import os
@@ -32,7 +32,7 @@ from tf2_ros import Buffer, TransformListener
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from puma560_teaching_gui.dynamics_tabs import ControlTab, DynamicsTab, JacobianTab
+from puma560_teaching_gui.dynamics_tabs import ControlTab, DynamicsTab, GravityTab, JacobianTab
 from puma560_teaching_gui.puma560_kinematics import (
     Puma560, fit_to_limits, load_dh_params, nearest_rotation, rotation_deviation,
     same_configuration)
@@ -212,17 +212,22 @@ class TeachingWindow(QtWidgets.QWidget):
             left.addWidget(b)
         # 左下分頁：DH 參數表、反向運動學，以及 dynamics_tabs.py 的新分頁
         self.tabs = QtWidgets.QTabWidget()
+        f = self.tabs.tabBar().font()       # 六個分頁要能同時顯示，標籤字小一點
+        f.setPointSizeF(f.pointSizeF() * 0.85)
+        self.tabs.tabBar().setFont(f)
         self.tabs.addTab(self._build_dh_table(), 'DH 參數表')
         self.motion_boxes.append(self._build_ik())
         self.tabs.addTab(self.motion_boxes[-1], '反向運動學（IK）')
         self.jac_tab = JacobianTab(self, MONO)
         self.dyn_tab = DynamicsTab(self, MONO)
         self.ctrl_tab = ControlTab(self, MONO, PRESETS)
+        self.grav_tab = GravityTab(self, MONO)
         # update_all() 時一併更新
-        self.extra_tabs = [self.jac_tab, self.dyn_tab, self.ctrl_tab]
+        self.extra_tabs = [self.jac_tab, self.dyn_tab, self.ctrl_tab, self.grav_tab]
         self.tabs.addTab(self.jac_tab, 'Jacobian 與靜力')
         self.tabs.addTab(self.dyn_tab, '動力學')
         self.tabs.addTab(self.ctrl_tab, '軌跡與控制')
+        self.tabs.addTab(self.grav_tab, '重力補償')
         left.addWidget(self.tabs)
         right.addWidget(self._build_matrix())
         right.addWidget(self._build_tcp())
@@ -895,6 +900,7 @@ def main(args=None):
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     ret = app.exec_()
     w.ctrl_tab.shutdown()
+    w.grav_tab.shutdown()
     node.destroy_node()
     rclpy.try_shutdown()
     sys.exit(ret)

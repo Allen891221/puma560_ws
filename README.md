@@ -154,6 +154,7 @@ colcon test && colcon test-result --verbose
 | **Jacobian 與靜力** | 目前姿態的 ⁰J（6×6）與 det(⁰J)；接近手腕、手肘或肩部奇異時提示失去哪種運動；輸入末端受力 F，顯示 τ = ⁰Jᵀ·F（F 以 {0} 表示、作用於 {6} 原點） |
 | **動力學** | 目前姿態的 M(Θ)、G(Θ)；可設定末端負載，比較各軸靜態力矩的變化 |
 | **軌跡與控制** | 從目前姿態走到某一組 IK 解或預設姿態，模擬 P0～P3 控制器，再到 Gazebo 播放 |
+| **重力補償** | 選姿態與補償比例 s，在另一個有重力的 Gazebo 中執行 τ = s·G(Θ)，即時畫出 θ2、θ3 的偏移 |
 
 IK 分頁的 8 組解表格多了 **G2、G3** 兩欄：該組解靜止時，關節 2、3 支撐自重所需的力矩（N·m）。
 
@@ -180,7 +181,15 @@ tools/integration_check/run.sh
 
 ### 重力補償驗證（獨立的動力學模式）
 
-開啟重力、關節改用力矩控制，檢查 τ = s·G(Θ) 能否撐住手臂。不含 GUI，和教學模式互不影響。
+開啟重力、關節改用力矩控制，檢查 τ = s·G(Θ) 能否撐住手臂，和教學模式互不影響。
+
+**從 GUI 執行**：到「重力補償」分頁選起始姿態與補償比例，按「開始」。約十秒後會開啟第二個 Gazebo 視窗，
+手臂靜止後放開並記錄 5 秒，看完按「停止」。改變比例再做一次，結果會疊在同一張圖；換姿態則重新開始。
+不勾選「開啟 Gazebo 視窗」時只顯示曲線，5 秒後自動結束。
+
+![重力補償分頁](docs/images/gui_gravity.png)
+
+**從 Terminal 執行**（每個新的 Terminal 要先 `source ~/puma560_ws/install/setup.bash`）：
 
 ```bash
 ros2 launch puma560_gazebo dynamics.launch.py scale:=1.0 initial_deg:="0 -30 30 0 45 0"
@@ -333,7 +342,7 @@ u   = c1·px + s1·py
 └── puma560_teaching_gui/       # ament_python
     ├── puma560_teaching_gui/puma560_kinematics.py   ← 純 Python（不依賴 ROS），FK + IK
     ├── puma560_teaching_gui/gui_node.py
-    ├── puma560_teaching_gui/dynamics_tabs.py        ← 三個動力學分頁
+    ├── puma560_teaching_gui/dynamics_tabs.py        ← 動力學相關分頁
     ├── puma560_teaching_gui/dynamics/               ← 純 Python：Jacobian、動力學、軌跡、控制、模擬
     ├── scripts/                                     ← 產生圖表與 CSV
     ├── puma560_teaching_gui/gravity_compensation.py ← 重力補償節點（dynamics.launch.py 使用）

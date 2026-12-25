@@ -52,7 +52,7 @@ def main():
         return w.v_cmd_status.text() == '一致' and w.v_model_status.text() == '一致'
 
     titles = [w.tabs.tabText(i) for i in range(w.tabs.count())]
-    check('已安裝的 GUI 有原本 2 個與新增 3 個分頁', len(titles) == 5, '、'.join(titles))
+    check('已安裝的 GUI 有原本 2 個與新增 4 個分頁', len(titles) == 6, '、'.join(titles))
     check('啟動後驗證區 ①② 為綠色', spin(20, green))
 
     # ---- 原有功能 ----

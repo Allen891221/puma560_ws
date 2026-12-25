@@ -25,6 +25,7 @@ KP, KV = 100.0, 20.0          # 只用於放開前的準備階段（自訂）
 # 手腕連桿慣性約 1e-4 kg·m²，M·KP 遠小於 URDF 的關節阻尼（0.5 N·m·s/rad），所以另加剛性（N·m/rad）
 K_WRIST = np.array([0.0, 0.0, 0.0, 20.0, 20.0, 20.0])
 STILL_DEG, STILL_SEC = 0.01, 0.3
+LIVE_TAG, LIVE_PERIOD = 'LIVE', 0.04     # live:=true 時輸出給 GUI 的資料列與週期（秒）
 
 
 class GravityCompensation(Node):
@@ -33,6 +34,8 @@ class GravityCompensation(Node):
         self.scale = self.declare_parameter('scale', 1.0).value
         self.duration = self.declare_parameter('duration', 0.0).value
         self.record_file = self.declare_parameter('record_file', '').value
+        self.live = self.declare_parameter('live', False).value
+        self.t_live = -1.0
         initial = self.declare_parameter('initial_deg', '0 -30 30 0 45 0').value
         self.q0 = np.radians([float(v) for v in initial.split()])
         self.model = PumaDynamics(include_motor_inertia=False)   # Gazebo 模型沒有馬達慣性
@@ -57,8 +60,14 @@ class GravityCompensation(Node):
         else:
             tau = self.scale * self.model.G(q)
         self.pub.publish(Float64MultiArray(data=[float(v) for v in tau]))
-        if self.t_release is not None and self.duration > 0:
-            self.rows.append((t - self.t_release, q, tau))
+        if self.t_release is None:
+            return
+        t -= self.t_release
+        if self.duration > 0:
+            self.rows.append((t, q, tau))
+        if self.live and t - self.t_live >= LIVE_PERIOD - 1e-6:
+            self.t_live = t
+            print(LIVE_TAG, '%.4f' % t, *['%.6f' % math.degrees(v) for v in q], flush=True)
 
     def _check_still(self, t, q):
         """誤差持續 STILL_SEC 秒都小於 STILL_DEG，就從下一筆開始放開。"""
