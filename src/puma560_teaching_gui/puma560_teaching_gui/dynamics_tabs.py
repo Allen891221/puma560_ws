@@ -11,6 +11,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from puma560_teaching_gui.dynamics.jacobian import (
     SINGULAR, SINGULARITY_TEXT, jacobian, near_singularities, static_torque)
+from puma560_teaching_gui.dynamics.model import PumaDynamics, load_config
 
 BLUE_BG, ORANGE_BG, GRAY_BG = '#dbe9ff', '#ffe8cc', '#eeeeee'
 
@@ -153,3 +154,50 @@ class JacobianTab(_ScrollTab):
             self.state_lab.setStyleSheet('color: #1e8e3e; font-weight: bold;')
             self.sing_lab.setVisible(False)
         self.tau_table.set_values(static_torque(q, [sp.value() for sp in self.F_spins], robot))
+
+
+# =====================================================================
+# 7B 動力學
+# =====================================================================
+class DynamicsTab(_ScrollTab):
+    def __init__(self, win, font):
+        super().__init__(win, font)
+        self.base = PumaDynamics(win.robot)
+        self.base_no_motor = PumaDynamics(win.robot, include_motor_inertia=False)
+        self.payload_pos = load_config('simulation_params.yaml')['experiments']['payload_position']
+
+        top = QtWidgets.QHBoxLayout()
+        top.addWidget(QtWidgets.QLabel('末端負載'))
+        self.payload_spin = QtWidgets.QDoubleSpinBox()
+        self.payload_spin.setRange(0.0, 5.0)
+        self.payload_spin.setSingleStep(0.5)
+        self.payload_spin.setSuffix(' kg')
+        self.payload_spin.valueChanged.connect(lambda _: self.refresh(self.win.q_rad()))
+        top.addWidget(self.payload_spin)
+        self.motor_check = QtWidgets.QCheckBox('含馬達等效慣性')
+        self.motor_check.setChecked(True)
+        self.motor_check.toggled.connect(lambda _: self.refresh(self.win.q_rad()))
+        top.addWidget(self.motor_check)
+        top.addStretch(1)
+        self.box.addLayout(top)
+
+        self.M_lab = QtWidgets.QLabel()
+        self.box.addWidget(self.M_lab)
+        self.M_table = NumberTable(font, [str(i) for i in range(1, 7)], JOINT_COLS, [BLUE_BG] * 6)
+        self.box.addWidget(self.M_table)
+        self.box.addWidget(QtWidgets.QLabel('G(Θ)：靜止時支撐手臂所需的關節力矩（N·m）'))
+        self.G_table = NumberTable(font, ['無負載', '有負載', '差值'], JOINT_COLS,
+                                   ['white', ORANGE_BG, GRAY_BG])
+        self.box.addWidget(self.G_table)
+        self.note('負載視為點質量，位於 {6} 的 (%g, %g, %g) m（自訂）。馬達等效慣性只加在 M 的對角線，'
+                  '不影響 G。忽略摩擦。' % tuple(self.payload_pos))
+        self.box.addStretch(1)
+
+    def refresh(self, q):
+        mass = self.payload_spin.value()
+        base = self.base if self.motor_check.isChecked() else self.base_no_motor
+        model = base.with_payload(mass, self.payload_pos)
+        self.M_lab.setText('M(Θ)（kg·m²）' + ('，含 %g kg 負載' % mass if mass else ''))
+        self.M_table.set_values(model.M(q))
+        G0, G1 = base.G(q), model.G(q)
+        self.G_table.set_values([G0, G1, G1 - G0], '%.3f')

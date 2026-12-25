@@ -13,6 +13,7 @@ pytest.importorskip('PyQt5')
 from gui_harness import make_window  # noqa: E402
 from puma560_teaching_gui.dynamics.jacobian import (  # noqa: E402
     jacobian, near_singularities, static_torque)
+from puma560_teaching_gui.dynamics.model import PumaDynamics  # noqa: E402
 
 EX = [60, -30, 30, 40, 45, -20]
 
@@ -108,3 +109,49 @@ def test_singularity_kind_and_lost_direction():
     assert kinds(q) == ['shoulder']
     Z, _ = axes(q)
     assert np.abs(Z[1] @ jacobian(q)[:3]).max() < 1e-12
+
+
+# ---- 7B ----
+def test_dynamics_tab_matches_core(win):
+    tab, q = win.dyn_tab, np.radians(EX)
+    win.set_q(EX)
+    base = PumaDynamics()
+    try:
+        for mass, motor in [(0.0, True), (2.0, True), (1.5, False)]:
+            tab.payload_spin.setValue(mass)
+            tab.motor_check.setChecked(motor)
+            b = base if motor else PumaDynamics(include_motor_inertia=False)
+            m = b.with_payload(mass, [0, 0, 0.06])
+            np.testing.assert_allclose(table(tab.M_table), m.M(q), atol=5.1e-5)
+            np.testing.assert_allclose(table(tab.G_table), [b.G(q), m.G(q), m.G(q) - b.G(q)],
+                                       atol=5.1e-4)
+    finally:
+        tab.payload_spin.setValue(0.0)
+        tab.motor_check.setChecked(True)
+
+
+def test_ik_table_gravity_columns(win):
+    win.set_q(EX)
+    win.solve_ik()
+    G = np.array([PumaDynamics().G(s.q) for s in win.ik_result.solutions])
+    shown = [[float(win.ik_table.item(r, c).text()) for c in (9, 10)] for r in range(8)]
+    np.testing.assert_allclose(shown, G[:, 1:3], atol=5.1e-3)
+    assert len(set(np.round(G[:, 1], 6))) == 4      # 末端相同，關節 2 的重力力矩有 4 種
+
+
+def test_ik_table_text_not_truncated(gui, win):
+    """加了 G2、G3 兩欄後，預設視窗大小下每一格仍要完整顯示。"""
+    app = gui[0]
+    win.resize(1350, 860)
+    win.show()
+    win.tabs.setCurrentIndex(1)
+    win.set_q(EX)
+    win.solve_ik()
+    app.processEvents()
+    t = win.ik_table
+    margin = 2 * (t.style().pixelMetric(t.style().PM_FocusFrameHMargin) + 1)
+    fm = t.fontMetrics()
+    bad = [(r, c) for r in range(8) for c in range(t.columnCount())
+           if fm.horizontalAdvance(t.item(r, c).text()) + margin >= t.columnWidth(c)]
+    win.hide()
+    assert not bad

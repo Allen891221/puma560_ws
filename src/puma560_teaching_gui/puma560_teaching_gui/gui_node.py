@@ -12,7 +12,7 @@ PUMA560 正向運動學教學 GUI（PyQt5 + rclpy）
   6. 驗證區：tf2 查詢 link_0 → link_6，與 DH 公式比較
   7. 工具中心點 TCP、θ5 奇異點提示
   8. 反向運動學面板：以目前 ⁰₆T 或「手動輸入的 ⁰₆T」反解全部 8 組解，點選即套用
-  9. Jacobian 與靜力分頁（見 dynamics_tabs.py）
+  9. Jacobian 與靜力、動力學分頁（見 dynamics_tabs.py）
 """
 import math
 import os
@@ -31,7 +31,7 @@ from tf2_ros import Buffer, TransformListener
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from puma560_teaching_gui.dynamics_tabs import JacobianTab
+from puma560_teaching_gui.dynamics_tabs import DynamicsTab, JacobianTab
 from puma560_teaching_gui.puma560_kinematics import (
     Puma560, fit_to_limits, load_dh_params, nearest_rotation, rotation_deviation,
     same_configuration)
@@ -197,8 +197,10 @@ class TeachingWindow(QtWidgets.QWidget):
         self.tabs.addTab(self._build_dh_table(), 'DH 參數表')
         self.tabs.addTab(self._build_ik(), '反向運動學（IK）')
         self.jac_tab = JacobianTab(self, MONO)
-        self.extra_tabs = [self.jac_tab]     # update_all() 時一併更新
+        self.dyn_tab = DynamicsTab(self, MONO)
+        self.extra_tabs = [self.jac_tab, self.dyn_tab]     # update_all() 時一併更新
         self.tabs.addTab(self.jac_tab, 'Jacobian 與靜力')
+        self.tabs.addTab(self.dyn_tab, '動力學')
         left.addWidget(self.tabs)
         right.addWidget(self._build_matrix())
         right.addWidget(self._build_tcp())
@@ -309,8 +311,10 @@ class TeachingWindow(QtWidgets.QWidget):
     def _build_ik(self):
         """反向運動學面板：以目前 ⁰₆T 或手動輸入的 ⁰₆T 反解 8 組解，點選任一列即套用到拉桿。"""
         self.ik_result = None
+        self._ik_G, self._ik_G_for = [], None
         box = QtWidgets.QWidget()
         v = QtWidgets.QVBoxLayout(box)
+        v.setContentsMargins(4, 9, 4, 9)
         top = QtWidgets.QHBoxLayout()
         btn = QtWidgets.QPushButton('以目前 ⁰₆T 反解')
         btn.setStyleSheet('font-weight: bold; padding: 4px 12px;')
@@ -337,11 +341,14 @@ class TeachingWindow(QtWidgets.QWidget):
         v.addWidget(self.ik_msg_lab)
 
         f = QtGui.QFont(MONO)
-        f.setPointSize(10)
-        self.ik_table = QtWidgets.QTableWidget(8, 9)
+        f.setPointSize(9)      # 11 欄要放得下完整的角度
+        self.ik_table = QtWidgets.QTableWidget(8, 11)
         self.ik_table.setFont(f)
         self.ik_table.setHorizontalHeaderLabels(
-            ['#', 'θ1', 'θ2', 'θ3', 'θ4', 'θ5', 'θ6', '分支', 'FK 誤差'])
+            ['#', 'θ1', 'θ2', 'θ3', 'θ4', 'θ5', 'θ6', '分支', 'FK 誤差', 'G2', 'G3'])
+        for c in (9, 10):
+            self.ik_table.horizontalHeaderItem(c).setToolTip(
+                '這組解靜止時，關節 %d 支撐手臂自重所需的力矩（N·m，無負載）' % (c - 7))
         self.ik_table.verticalHeader().setVisible(False)
         self.ik_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.ik_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
@@ -350,7 +357,10 @@ class TeachingWindow(QtWidgets.QWidget):
         hh.setSectionResizeMode(QtWidgets.QHeaderView.Stretch)
         hh.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
         hh.setSectionResizeMode(7, QtWidgets.QHeaderView.ResizeToContents)
-        hh.setSectionResizeMode(8, QtWidgets.QHeaderView.ResizeToContents)
+        for c in (8, 9, 10):
+            hh.setSectionResizeMode(c, QtWidgets.QHeaderView.ResizeToContents)
+        hh.setMinimumSectionSize(24)
+        hh.setFont(f)
         # 固定列高，讓 8 組解不用捲動就能全部看到
         vh = self.ik_table.verticalHeader()
         vh.setSectionResizeMode(QtWidgets.QHeaderView.Fixed)
@@ -358,7 +368,7 @@ class TeachingWindow(QtWidgets.QWidget):
         self.ik_table.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.ik_table.setMinimumHeight(self.ik_table.horizontalHeader().sizeHint().height() + 8 * 24 + 6)
         for r in range(8):
-            for c in range(9):
+            for c in range(11):
                 it = QtWidgets.QTableWidgetItem('')
                 it.setTextAlignment(QtCore.Qt.AlignCenter)
                 self.ik_table.setItem(r, c, it)
@@ -367,7 +377,8 @@ class TeachingWindow(QtWidgets.QWidget):
 
         note = QtWidgets.QLabel(
             '點選任一列即套用（以完整精度送出）。分支 = θ1 的 ±√、θ3 的 ±√、'
-            'F = 手腕翻轉 (θ4+180°, −θ5, θ6+180°)。★ = 目前姿態；灰字 = 超出關節範圍。')
+            'F = 手腕翻轉 (θ4+180°, −θ5, θ6+180°)。★ = 目前姿態；灰字 = 超出關節範圍。'
+            'G2、G3 = 關節 2、3 的重力力矩（N·m，無負載）。')
         note.setWordWrap(True)
         note.setStyleSheet('color: gray;')
         v.addWidget(note)
@@ -550,8 +561,11 @@ class TeachingWindow(QtWidgets.QWidget):
         lim_rad = [(math.radians(lo), math.radians(hi)) for lo, hi in self.limits]
         q_now = self.q_rad()
         sols = self.ik_result.solutions
+        if self._ik_G_for is not self.ik_result:      # 換了一批解才重算重力力矩
+            self._ik_G = [self.dyn_tab.base.G(sol.q) for sol in sols]
+            self._ik_G_for = self.ik_result
         for r in range(8):
-            items = [self.ik_table.item(r, c) for c in range(9)]
+            items = [self.ik_table.item(r, c) for c in range(11)]
             if r >= len(sols):
                 for it in items:
                     it.setText('')
@@ -566,7 +580,7 @@ class TeachingWindow(QtWidgets.QWidget):
                      + ['%.2f' % math.degrees(v) for v in shown]
                      + ['%s %s%s' % ('+' if sol.sign1 > 0 else '−', '+' if sol.sign3 > 0 else '−',
                                      ' F' if sol.flip else '  '),
-                        '%.0e' % sol.max_error])
+                        '%.0e' % sol.max_error, '%.2f' % self._ik_G[r][1], '%.2f' % self._ik_G[r][2]])
             bg = QtGui.QColor('#c8f0c8') if current else QtGui.QColor('white')
             fg = QtGui.QColor('#999999') if fitted is None else TEXT
             tip = ('超出目前的關節範圍，無法套用' if fitted is None else '點選以套用這組解')
@@ -736,7 +750,7 @@ class TeachingWindow(QtWidgets.QWidget):
         self.ik_msg_lab.setText('')
         self.fill_ik_input_from_current()
         for r in range(8):
-            for c in range(9):
+            for c in range(11):
                 self.ik_table.item(r, c).setText('')
                 self.ik_table.item(r, c).setBackground(QtGui.QColor('white'))
 

@@ -43,6 +43,11 @@ def config_path(filename: str) -> str:
         here, '..', '..', '..', 'puma560_description', 'config', filename))
 
 
+def load_config(filename: str) -> dict:
+    with open(config_path(filename), encoding='utf-8') as f:
+        return yaml.safe_load(f)
+
+
 class PumaDynamics:
     """PUMA560 動力學。q、qd、qdd 都是 6 個值（rad、rad/s、rad/s²），力矩單位 N·m。"""
 
