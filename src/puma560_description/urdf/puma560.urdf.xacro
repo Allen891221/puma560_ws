@@ -58,7 +58,7 @@
     <material name="${name}"><color rgba="${colors[name]}"/></material>
   </xacro:macro>
 
-  <!-- ====================== 小工具巨集：外觀用圓柱 ====================== -->
+  <!-- ====================== 小工具巨集：外觀與碰撞外形（兩者相同） ====================== -->
   <!-- 沿本座標系 Z 軸的圓柱，z0~z1 為兩端 -->
   <xacro:macro name="cyl_z" params="r z0 z1 x:=0 y:=0 mat">
     <visual>
@@ -66,6 +66,10 @@
       <geometry><cylinder radius="${r}" length="${fabs(z1-z0)}"/></geometry>
       <xacro:mat name="${mat}"/>
     </visual>
+    <collision>
+      <origin xyz="${x} ${y} ${(z0+z1)/2}" rpy="0 0 0"/>
+      <geometry><cylinder radius="${r}" length="${fabs(z1-z0)}"/></geometry>
+    </collision>
   </xacro:macro>
   <!-- 沿本座標系 Y 軸的圓柱，y0~y1 為兩端（RotX(-90°) 把 Z 轉到 +Y） -->
   <xacro:macro name="cyl_y" params="r y0 y1 x:=0 z:=0 mat">
@@ -74,15 +78,23 @@
       <geometry><cylinder radius="${r}" length="${fabs(y1-y0)}"/></geometry>
       <xacro:mat name="${mat}"/>
     </visual>
+    <collision>
+      <origin xyz="${x} ${(y0+y1)/2} ${z}" rpy="${-pi/2} 0 0"/>
+      <geometry><cylinder radius="${r}" length="${fabs(y1-y0)}"/></geometry>
+    </collision>
   </xacro:macro>
 
   <!-- build 時由 scripts/generate_meshes.py 產生的 mesh，已位於該 link 的 DH 座標系中 -->
-  <xacro:macro name="mesh_visual" params="file mat">
+  <xacro:macro name="link_mesh" params="file mat">
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0"/>
       <geometry><mesh filename="file://$(find puma560_description)/meshes/${file}"/></geometry>
       <xacro:mat name="${mat}"/>
     </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="file://$(find puma560_description)/meshes/${file}"/></geometry>
+    </collision>
   </xacro:macro>
 
   <!-- ====================== 座標軸指示（紅 X、綠 Y、藍 Z） ====================== -->
@@ -216,8 +228,9 @@
 
   <!-- link_2 = {2}：上臂（mesh），沿 X2 長 a2，肩端大、肘端小 -->
   <link name="link_2">
-    <xacro:mesh_visual file="upper_arm.stl" mat="body"/>
+    <xacro:link_mesh file="upper_arm.stl" mat="body"/>
     <xacro:cyl_z r="0.060" z0="0.0" z1="0.016" mat="dark"/>          <!-- 肩關節軸蓋 -->
+    <xacro:cyl_z r="0.060" z0="0.075" z1="0.131" x="${sym['a2']}" mat="dark"/>   <!-- 肘關節軸，連到前臂 -->
     <xacro:frame_axes L="0.20"/>
     <xacro:link_inertial idx="2" m="4.0" i="0.08"/>
   </link>
@@ -225,7 +238,7 @@
   <!-- link_3 = {3}：前臂（mesh）。原點在 {2} 的 [a2, 0, d3]，與上臂並排（偏移 d3）；
        先沿 X3 偏移 a3，再沿 +Y3 長 d4 到腕心（α3 = −90° → Z4 = +Y3） -->
   <link name="link_3">
-    <xacro:mesh_visual file="forearm.stl" mat="body"/>
+    <xacro:link_mesh file="forearm.stl" mat="body"/>
     <xacro:cyl_z r="0.045" z0="0.070" z1="0.080" mat="dark"/>        <!-- 肘關節軸蓋 -->
     <xacro:frame_axes L="0.16"/>
     <xacro:link_inertial idx="3" m="2.0" i="0.03"/>
@@ -246,6 +259,10 @@
       <geometry><sphere radius="0.034"/></geometry>
       <xacro:mat name="dark"/>
     </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><sphere radius="0.034"/></geometry>
+    </collision>
     <xacro:cyl_z r="0.026" z0="-0.046" z1="0.046" mat="dark"/>
     <xacro:frame_axes L="0.12" r="0.003"/>
     <xacro:link_inertial idx="5" m="0.3" i="0.001"/>
@@ -303,6 +320,8 @@
     </ros2_control>
 
     <gazebo>
+      <!-- 連桿不可互相穿過；相鄰連桿（共用一個關節）不檢查 -->
+      <self_collide>true</self_collide>
       <plugin filename="libgz_ros2_control-system.so"
               name="gz_ros2_control::GazeboSimROS2ControlPlugin">
         <parameters>$(arg controllers_file)</parameters>

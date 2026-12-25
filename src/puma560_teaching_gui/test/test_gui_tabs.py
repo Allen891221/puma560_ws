@@ -205,3 +205,25 @@ def test_too_fast_is_refused_and_compute_can_stop(gui, win):
     tab.stop()
     wait_until(app, lambda: not tab.computing, 5)
     assert tab.result is None and tab.calc_btn.isEnabled()
+
+
+# ---- 自我碰撞 ----
+def test_self_collision_is_shown_and_not_played(gui, win):
+    app, tab = gui[0], win.ctrl_tab
+    win.set_q(EX)
+    assert win.hit_lab.isHidden()
+    win.solve_ik()
+    assert '第 3、4、5、6 組解會撞到自己' in win.ik_msg_lab.text()
+    tab.goal_combo.setCurrentIndex(2)
+    tab.time_spin.setValue(3.0)
+    tab.compute()
+    wait_until(app, lambda: not tab.computing, 90)
+    assert '撞到自己' in tab.msg_lab.text() and '拒絕播放' in tab.msg_lab.text()
+    n = len(win.node.sent)
+    tab.play()
+    assert not tab.playing and len(win.node.sent) == n
+    win.set_q([0, 90, 0, 0, 0, 0])
+    assert not win.hit_lab.isHidden() and '上臂碰到機身' in win.hit_lab.text()
+    win.grav_tab.pose_combo.setCurrentIndex(0)
+    win.grav_tab.start()
+    assert not win.grav_tab.running and '撞到自己' in win.grav_tab.msg_lab.text()

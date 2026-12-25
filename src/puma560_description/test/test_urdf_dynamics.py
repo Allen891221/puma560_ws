@@ -93,3 +93,14 @@ def test_command_interface_and_default_mode(urdf):
     assert interfaces(teaching) == ['position'] * 6
     assert [d[0] for d in link_data(teaching).values()] == [5.0, 4.0, 2.0, 0.5, 0.3, 0.2]
     assert all(not d[1].any() for d in link_data(teaching).values())
+
+
+def test_collision_shapes_equal_visuals():
+    """每個連桿都有碰撞外形，且和外觀相同（座標軸指示除外）；Gazebo 模型開啟自我碰撞。"""
+    root = expand('use_gazebo:=true', 'show_axes:=false')
+    for i in range(7):
+        link = root.find("link[@name='link_%d']" % i)
+        shapes = [[(ET.tostring(n.find('geometry')).split(), n.find('origin').attrib)
+                   for n in link.findall(kind)] for kind in ('visual', 'collision')]
+        assert shapes[0] and shapes[0] == shapes[1]
+    assert root.find('gazebo/self_collide').text == 'true'

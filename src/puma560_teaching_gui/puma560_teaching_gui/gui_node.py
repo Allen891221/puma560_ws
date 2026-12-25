@@ -33,6 +33,7 @@ from tf2_ros import Buffer, TransformListener
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from puma560_teaching_gui.dynamics_tabs import ControlTab, DynamicsTab, GravityTab, JacobianTab
+from puma560_teaching_gui.self_collision import SelfCollision
 from puma560_teaching_gui.puma560_kinematics import (
     Puma560, fit_to_limits, load_dh_params, nearest_rotation, rotation_deviation,
     same_configuration)
@@ -117,6 +118,15 @@ class TeachingNode(Node):
         q = [msg.position[idx[n]] for n in JOINT_NAMES]
         self.js_hist.append((Time.from_msg(msg.header.stamp), q))
 
+    def is_stuck(self, q_cmd):
+        """手臂已靜止 0.5 秒，但離命令還有 0.5° 以上。"""
+        hist = [(t.nanoseconds, q) for t, q in self.js_hist]
+        recent = np.array([q for t, q in hist if t > hist[-1][0] - 5e8]) if hist else np.empty((0, 6))
+        if len(recent) < 2 or hist[-1][0] - hist[0][0] < 5e8:
+            return False
+        return bool(np.ptp(recent, axis=0).max() < math.radians(0.05)
+                    and np.abs(recent[-1] - q_cmd).max() > math.radians(0.5))
+
     def publish(self, q_rad):
         self.pub.publish(Float64MultiArray(data=[float(v) for v in q_rad]))
 
@@ -198,6 +208,11 @@ class TeachingWindow(QtWidgets.QWidget):
         self.unit_mm = True
         self.view = (0, 6)
         self._load_limits()
+        try:
+            self.collision = SelfCollision.from_package()
+        except Exception as e:      # 沒有碰撞提示仍可使用其他功能
+            self.collision = None
+            node.get_logger().warn('無法載入碰撞外形（%s），不提示自我碰撞' % e)
 
         self.setWindowTitle('PUMA560 正向運動學教學（Craig 修正式 DH）')
         # 左側固定顯示：拉桿、預設姿態、驗證區；右側為分頁，點標籤切換
@@ -209,6 +224,11 @@ class TeachingWindow(QtWidgets.QWidget):
         self.motion_boxes = [self._build_sliders(), self._build_presets()]
         for b in self.motion_boxes:
             left.addWidget(b)
+        self.hit_lab = QtWidgets.QLabel()          # 自我碰撞、手臂被擋住的提示
+        self.hit_lab.setWordWrap(True)
+        self.hit_lab.setStyleSheet('color: #b00000; font-weight: bold;')
+        self.hit_lab.hide()
+        left.addWidget(self.hit_lab)
         left.addWidget(self._build_verify())
         left.addStretch(1)
 
@@ -344,7 +364,7 @@ class TeachingWindow(QtWidgets.QWidget):
     def _build_ik(self):
         """反向運動學面板：以目前 ⁰₆T 或手動輸入的 ⁰₆T 反解 8 組解，點選任一列即套用到拉桿。"""
         self.ik_result = None
-        self._ik_G, self._ik_G_for = [], None
+        self._ik_G, self._ik_G_for, self._ik_hit = [], None, []
         box = QtWidgets.QWidget()
         v = QtWidgets.QVBoxLayout(box)
         v.setContentsMargins(4, 9, 4, 9)
@@ -410,7 +430,7 @@ class TeachingWindow(QtWidgets.QWidget):
 
         note = QtWidgets.QLabel(
             '點選任一列即套用（以完整精度送出）。分支 = θ1 的 ±√、θ3 的 ±√、'
-            'F = 手腕翻轉 (θ4+180°, −θ5, θ6+180°)。★ = 目前姿態；灰字 = 超出關節範圍。'
+            'F = 手腕翻轉 (θ4+180°, −θ5, θ6+180°)。★ = 目前姿態；灰字 = 超出關節範圍；紅字 = 會撞到自己。'
             'G2、G3 = 關節 2、3 的重力力矩（N·m，無負載）。')
         note.setWordWrap(True)
         note.setStyleSheet('color: gray;')
@@ -579,10 +599,13 @@ class TeachingWindow(QtWidgets.QWidget):
                     min(abs(math.sin(s.q[4])) for s in res.solutions) < 1e-3:
                 msgs.append('θ5 非常接近 0（接近手腕奇異）：θ4、θ6 對輸入的微小誤差非常敏感，'
                             '只有 θ4 + θ6 比較可靠。')
+        self.refresh_ik_table()
+        hits = [str(i + 1) for i, v in enumerate(self._ik_hit) if v] if res.solutions else []
+        if hits:
+            msgs.append('第 %s 組解會撞到自己（紅字），Gazebo 的手臂走不到。' % '、'.join(hits))
         self.ik_msg_lab.setText('\n'.join(msgs))
         self.ik_msg_lab.setStyleSheet('color: #b00000;' if any('奇異' in m or '無解' in m for m in msgs)
                                       else 'color: #1e6e2e;')
-        self.refresh_ik_table()
         self.ctrl_tab.refresh(q_ref)      # 更新可選的軌跡終點
 
     def refresh_ik_table(self):
@@ -599,6 +622,7 @@ class TeachingWindow(QtWidgets.QWidget):
         if self._ik_G_for is not self.ik_result:      # 換了一批解才重算重力力矩
             self._ik_G = [self.dyn_tab.base.G(sol.q) for sol in sols]
             self._ik_G_for = self.ik_result
+            self._ik_hit = [self.collision.describe(sol.q) if self.collision else '' for sol in sols]
         for r in range(8):
             items = [self.ik_table.item(r, c) for c in range(11)]
             if r >= len(sols):
@@ -617,8 +641,11 @@ class TeachingWindow(QtWidgets.QWidget):
                                      ' F' if sol.flip else '  '),
                         '%.0e' % sol.max_error, '%.2f' % self._ik_G[r][1], '%.2f' % self._ik_G[r][2]])
             bg = QtGui.QColor('#c8f0c8') if current else QtGui.QColor('white')
-            fg = QtGui.QColor('#999999') if fitted is None else TEXT
+            fg = QtGui.QColor('#999999') if fitted is None else (
+                QtGui.QColor('#b00000') if self._ik_hit[r] else TEXT)
             tip = ('超出目前的關節範圍，無法套用' if fitted is None else '點選以套用這組解')
+            if self._ik_hit[r]:
+                tip += '。這組解會撞到自己：' + self._ik_hit[r]
             if sol.singular:
                 tip += '（θ5 = 0 手腕奇異：θ4 取目前值）'
             for it, t in zip(items, texts):
@@ -842,8 +869,19 @@ class TeachingWindow(QtWidgets.QWidget):
             self.refresh_ik_table()
         self.dh_table.setHorizontalHeaderLabels(
             ['i', 'αᵢ₋₁ (°)', 'aᵢ₋₁ (%s)' % unit, 'dᵢ (%s)' % unit, 'θᵢ (°)'])
+        self.hit_text = self.collision.describe(q) if self.collision else ''
+        self._show_hit(False)
         for tab in self.extra_tabs:
             tab.refresh(q)
+
+    def _show_hit(self, blocked):
+        text = ''
+        if self.hit_text:
+            text = '⚠ 這個姿態會撞到自己（%s），Gazebo 的手臂會停在接觸處。' % self.hit_text
+        elif blocked:
+            text = '⚠ 手臂在途中被自己擋住。可先按「全零姿態」再移到目標。'
+        self.hit_lab.setText(text)
+        self.hit_lab.setVisible(bool(text))
 
     @staticmethod
     def _diff(T_a, T_b):
@@ -871,6 +909,7 @@ class TeachingWindow(QtWidgets.QWidget):
             self.v_cmd_lab.setText('TF 查不到：%s' % type(e).__name__)
             self.v_cmd_status.setText('—')
             self.v_cmd_status.setStyleSheet('')
+        self._show_hit(self.node.is_stuck(self.q_rad()))
         # ② 同一時間戳：TF vs 實際關節角的 DH
         q_js, T_sync = self.node.lookup_synced()
         if q_js is None:

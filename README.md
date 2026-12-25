@@ -17,6 +17,8 @@
 ▶ [觀看完整影片（MP4，1920×720，55 秒）](docs/demo.mp4)
 
 影片內容：拖曳拉桿 → 練習題姿態（⁰₆T 與講義答案一致）→ 切換 ¹₃T、³₆T → 奇異姿態提示 → TCP → 反向運動學 8 組解逐一套用 → 歸零。
+
+> 影片錄於加入自我碰撞之前：片中第 3～6 組解的上臂會穿過機身，現在的模型會停在接觸處。
 影片與截圖都是用 [`tools/record_demo/record_demo.sh`](tools/record_demo/) 自動錄製的，GUI 或外觀改版後可以一個指令重錄。
 （目前的影片與動畫是舊版版面；下方 GUI 截圖是新版。）
 
@@ -121,6 +123,7 @@ colcon test && colcon test-result --verbose
 - `test_kinematics.py`：指示中的全零姿態、練習題姿態、(90,0,−90,0,0,0)，以及 100 組隨機姿態的 RᵀR = I、det R = +1
 - `test_ik.py`：第 5 節第 5 項，1000 組隨機姿態 × 8 組解代回 FK（誤差 < 1e-6），且原本的角度一定在 8 組解之中；另外測試手腕翻轉關係、奇異姿態、無解與關節範圍
 - `test_jacobian.py`、`test_rne_2link.py`、`test_dynamics_params.py`、`test_dynamics.py`、`test_trajectory.py`、`test_control.py`：Jacobian、Newton–Euler、慣性參數、六軸動力學、軌跡與控制器
+- `test_self_collision.py`：碰撞判斷與獨立的線性規劃方法比較，並檢查教學姿態與 8 組 IK 解
 - `test_gui_tabs.py`、`test_gui_playback.py`：離屏操作 GUI，不需要 Gazebo
 - `test_urdf_matches_dh.py`：把 xacro 展開成 URDF，**只依 URDF 規則**（origin → rpy → 繞 axis 轉）連乘 joint，在 202 組姿態下逐一比對 {1}～{6} 都等於 DH 公式
 
@@ -177,7 +180,7 @@ IK 分頁的 8 組解表格多了 **G2、G3** 兩欄：該組解靜止時，關�
 
 - **Gazebo 只重現 Python 模擬算出的關節位置，不是由 Gazebo 自己計算力矩。**
 - 播放時會鎖住拉桿、預設姿態與 IK 分頁；結束或按「停止」後，拉桿同步到最後姿態。重播時會先回到起點。
-- 軌跡中任一關節超過 3 rad/s（URDF 上限）或超出關節範圍時，會拒絕播放。
+- 軌跡中任一關節超過 3 rad/s（URDF 上限）、超出關節範圍，或途中會撞到自己時，會拒絕播放。
 - 四種控制器：P0 = PD、P1 = PD＋重力前饋、P2 = PD＋完整前饋、P3 = 計算力矩控制。增益與其他設定在 `config/simulation_params.yaml`。
 - 參數出處與推導見 [`docs/dynamics/`](docs/dynamics/)，實驗圖表見 [`results/`](results/)。
 
@@ -270,7 +273,9 @@ URDF 的 joint 是「先套 `<origin>`（先平移，再依 rpy 旋轉），再�
   - 所有 mesh 都已經放在該 link 的 DH 座標系中，visual 的 origin 為 0；**joint 的 origin 完全沒有改動**，`test_urdf_matches_dh.py` 照樣驗證。
   - 這仍是「示意」外觀，不是原廠 CAD 尺寸。
 - **座標軸**：{4}{5}{6} 三個座標系的原點都在腕心，所以座標軸會重疊；為了方便分辨，三組座標軸的長度不同（{4} 最短，{6} 最長）。腕心的黃色小球位於手腕外殼內部，在 RViz 中（RobotModel 半透明）比較容易看到。
-- **沒有 collision**：重力已經關閉，而且這套教材只看運動學，所以沒有加入碰撞模型（手臂可以穿過自己）。
+- **自我碰撞**：每個連桿的 collision 與 visual 使用相同外形，並開啟 `self_collide`，所以手臂碰到自己會停住。相鄰連桿（共用一個關節）不檢查。
+  - GUI 用同一份 URDF 外形預先檢查（`self_collision.py`，GJK），以紅字提示；軌跡途中會碰撞時拒絕播放。
+  - 外形是示意尺寸，所以**碰撞角度不代表實機**。上臂厚度由 110 mm 改為 60 mm，前臂折回時手腕才能通過。
 - **關節範圍 `real`（僅供參考）**：θ1 ±160°、θ2 −225°～45°、θ3 −45°～225°、θ4 −110°～170°、θ5 ±100°、θ6 ±266°。這是常見的引用值，**沒有對照原廠手冊查證**，而且不同書的關節零點不一定和 Craig 的座標系相同。若講義有提供數值，請修改 `config/joint_limits.yaml`。
 
 ### 5.4 反向運動學（PUMA560 閉合解）

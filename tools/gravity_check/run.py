@@ -161,7 +161,7 @@ def main():
         '只驗證靜態重力項 G(Θ)，沒有驗證 M 和 V',
         'URDF 有 damping = 0.5，會讓下垂變慢，但不影響靜止時的力矩平衡',
         'URDF 的關節速度上限為 3.0 rad/s（約 172°/s）；s = 0 時關節 2、3 有碰到上限，所以下垂段接近直線',
-        'URDF 沒有碰撞外形，連桿可以互相穿過；s = 0、0.8 的大幅擺動只表示支撐不足，不代表實機的運動',
+        '連桿不能互相穿過：s = 0、0.8 時手臂會停在碰到機身的位置，所以偏移量由示意外形決定，只表示支撐不足，不代表實機的運動',
         'Gazebo 場景照片見 `fig8_gazebo.png`（姿態 %d，放開後約 5 秒，由左至右 s = 0、0.8、1）' % (PHOTO_POSE + 1)]
     save_figure(fig, 'fig8_gravity_compensation', '圖 8：Gazebo 中三種重力補償比例的關節偏移', settings, facts,
                 command='source install/setup.bash\npython3 tools/gravity_check/run.py')

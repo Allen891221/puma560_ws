@@ -226,9 +226,9 @@ class SimWorker(QtCore.QThread):
     done = QtCore.pyqtSignal(object)
     failed = QtCore.pyqtSignal(str)
 
-    def __init__(self, kwargs):
+    def __init__(self, kwargs, collision):
         super().__init__()
-        self.kwargs, self.cancelled = kwargs, False
+        self.kwargs, self.collision, self.cancelled = kwargs, collision, False
 
     def _progress(self, fraction):
         self.progressed.emit(int(100 * fraction))
@@ -237,7 +237,11 @@ class SimWorker(QtCore.QThread):
     def run(self):
         try:
             result, model = run_case(progress=self._progress, **self.kwargs)
-            self.done.emit(None if result is None else (result, torque_breakdown(model, result)))
+            if result is None:
+                self.done.emit(None)
+                return
+            hit = self.collision.on_path(result.q) if self.collision else None
+            self.done.emit((result, torque_breakdown(model, result), hit))
         except Exception as e:   # 執行緒內的例外要送回主執行緒顯示
             self.failed.emit('%s: %s' % (type(e).__name__, e))
 
@@ -314,7 +318,7 @@ class ControlTab(_ScrollTab):
         self.fixed_goals = [(name, np.radians(q)) for name, q in presets]
         self.fixed_goals.append(('階段 5 的軌跡終點', np.radians(self.cfg['trajectory']['end_deg'])))
         self.ik_seen = None
-        self.worker = self.result = self.terms = None
+        self.worker = self.result = self.terms = self.hit = None
         self.result_goal = ''
         self.play_q = None
         self.clock = QtCore.QElapsedTimer()
@@ -481,7 +485,7 @@ class ControlTab(_ScrollTab):
         self.worker = SimWorker(dict(
             cfg=self.cfg, kind=self.kind_combo.currentData(), q0=np.array(self.win.q_rad()),
             qf=np.array(goal), T=self.time_spin.value(), scale=1 + self.scale_spin.value() / 100,
-            payload=self.payload_spin.value()))
+            payload=self.payload_spin.value()), self.win.collision)
         self.worker.progressed.connect(self.bar.setValue)
         self.worker.done.connect(self._on_done)
         self.worker.failed.connect(self._on_failed)
@@ -503,7 +507,7 @@ class ControlTab(_ScrollTab):
             self.bar.setValue(0)
             self._message('已停止計算。')
         else:
-            self.result, self.terms = payload
+            self.result, self.terms, self.hit = payload
             self.bar.setValue(100)
             m = self.result.metrics
             for r, row in enumerate([m['tau_max'], m['joint_rms'], m['joint_steady'],
@@ -532,6 +536,9 @@ class ControlTab(_ScrollTab):
         lim = np.array(self._limits_rad())
         if (self.result.q < lim[:, 0]).any() or (self.result.q > lim[:, 1]).any():
             return '模擬的軌跡超出關節範圍，拒絕播放。'
+        if self.hit:
+            return ('第 %.2f 秒手臂會撞到自己（%s），拒絕播放。請換一個終點，或先移到別的起點。'
+                    % (self.result.t[self.hit[0]], self.hit[1]))
         return ''
 
     def play(self):
@@ -703,7 +710,7 @@ class GravityTab(_ScrollTab):
         self.box.addWidget(self.plot, 1)
         self.note('會另外開一個有重力、關節為力矩控制的 Gazebo，教學用的手臂不受影響。放開前先把手臂帶回'
                   '起始姿態，放開後沒有位置回授。只驗證靜態重力項 G(Θ)，沒有驗證 M 和 V；'
-                  '垂下的快慢受 URDF 的阻尼與速度上限影響，不代表實機。')
+                  '垂下的手臂會停在碰到機身的位置；快慢受 URDF 的阻尼與速度上限影響，不代表實機。')
         self._message('選姿態與比例後按「開始」。同一姿態的結果會疊在一起比較。')
         self._redraw()
         self._update_buttons()
@@ -761,6 +768,10 @@ class GravityTab(_ScrollTab):
         if self.running:
             return
         pose, scale = self.pose_deg(), round(self.scale_spin.value(), 3)
+        hit = self.win.collision.describe(np.radians(pose)) if self.win.collision else ''
+        if hit:
+            self._message('起始姿態會撞到自己（%s），請換一個姿態。' % hit, error=True)
+            return
         if self.runs and np.abs(np.array(self.runs[0]['q0']) - pose).max() > 1e-3:
             self.runs = []                 # 姿態不同，不能疊在一起比較
         self.runs = [r for r in self.runs if r['scale'] != scale][-(self.MAX_RUNS - 1):]

@@ -20,6 +20,9 @@ class FakeNode:
     def publish(self, q):
         self.sent.append(list(q))
 
+    def is_stuck(self, _q):
+        return False
+
     def lookup_06(self, stamp=None):
         raise RuntimeError('測試中沒有 TF')
 
@@ -36,6 +39,7 @@ def make_window(limits='default'):
     node = FakeNode(limits)
     w = gui_node.TeachingWindow(node)
     w.spin_timer.stop()       # 沒有真的 ROS 節點可以 spin
+    app.processEvents()      # 先處理完視窗啟動的事件，之後量到的停頓才是操作造成的
     return app, w, node
 
 

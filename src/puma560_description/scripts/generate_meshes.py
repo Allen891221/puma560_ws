@@ -6,7 +6,7 @@
 - 尺寸 a2、a3、d3、d4 從 dh_params.yaml 讀取，所以 mesh 永遠和 DH 參數一致。
 - 每個 mesh 已經放在「該 link 的 DH 座標系」中，URDF 裡 visual 的 origin 直接用 0 即可。
 - 形狀 = 一組點的 3D 凸包（convex hull）：例如上臂 = 肩端大圓盤與肘端小圓盤的凸包，
-  就會得到 PUMA 那種「肩端大、肘端小、厚度也收窄」的錐形厚板。
+  就會得到 PUMA 那種「肩端大、肘端小」的錐形厚板。
 - 由 CMake 在 colcon build 時自動執行（見 CMakeLists.txt），產物不放進 git。
 
 用法：generate_meshes.py <dh_params.yaml> <輸出目錄>
@@ -75,8 +75,9 @@ def main():
     # ---------------- 上臂（link_2 座標系）----------------
     # X2 沿上臂，肘關節在 (a2, 0, d3)；上臂厚板放在肩部（z2≈0）與前臂（z2≈d3）之間
     upper = np.vstack([
-        disc((0.0, 0.0), 0.125, 0.015, 0.125),   # 肩端：大圓盤
-        disc((a2, 0.0), 0.085, 0.030, 0.112),    # 肘端：小圓盤、較薄
+        # 厚度只到 0.075：前臂折回（θ3 ≈ 90°）時，手腕要能從旁邊通過
+        disc((0.0, 0.0), 0.125, 0.015, 0.075),   # 肩端：大圓盤
+        disc((a2, 0.0), 0.085, 0.015, 0.075),    # 肘端：小圓盤
     ])
     n1 = write_hull_stl(upper, os.path.join(out, 'upper_arm.stl'), 'puma560 upper arm')
 
