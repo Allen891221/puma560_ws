@@ -1,0 +1,38 @@
+# -*- coding: utf-8 -*-
+"""GUI 測試用：離屏建立教學視窗，以假節點取代 ROS（只記錄發布的命令）。"""
+import os
+from types import SimpleNamespace
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+
+class FakeNode:
+    def __init__(self, limits='default'):
+        self.limits, self.sent = limits, []
+
+    def get_parameter(self, _name):
+        return SimpleNamespace(value=self.limits)
+
+    def get_logger(self):
+        return SimpleNamespace(warn=print)
+
+    def publish(self, q):
+        self.sent.append(list(q))
+
+    def lookup_06(self, stamp=None):
+        raise RuntimeError('測試中沒有 TF')
+
+    def lookup_synced(self):
+        return None, None
+
+
+def make_window(limits='default'):
+    from PyQt5 import QtWidgets
+    from puma560_teaching_gui import gui_node
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(['test'])
+    app.setStyle('Fusion')
+    gui_node.MONO = gui_node.make_mono_font()
+    node = FakeNode(limits)
+    w = gui_node.TeachingWindow(node)
+    w.spin_timer.stop()       # 沒有真的 ROS 節點可以 spin
+    return app, w, node

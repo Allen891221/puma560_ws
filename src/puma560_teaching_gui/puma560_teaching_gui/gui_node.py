@@ -12,6 +12,7 @@ PUMA560 正向運動學教學 GUI（PyQt5 + rclpy）
   6. 驗證區：tf2 查詢 link_0 → link_6，與 DH 公式比較
   7. 工具中心點 TCP、θ5 奇異點提示
   8. 反向運動學面板：以目前 ⁰₆T 或「手動輸入的 ⁰₆T」反解全部 8 組解，點選即套用
+  9. Jacobian 與靜力分頁（見 dynamics_tabs.py）
 """
 import math
 import os
@@ -30,6 +31,7 @@ from tf2_ros import Buffer, TransformListener
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
+from puma560_teaching_gui.dynamics_tabs import JacobianTab
 from puma560_teaching_gui.puma560_kinematics import (
     Puma560, fit_to_limits, load_dh_params, nearest_rotation, rotation_deviation,
     same_configuration)
@@ -190,10 +192,13 @@ class TeachingWindow(QtWidgets.QWidget):
 
         left.addWidget(self._build_sliders())
         left.addWidget(self._build_presets())
-        # 左下：DH 參數表 / 反向運動學 兩個分頁
+        # 左下分頁：DH 參數表、反向運動學，以及 dynamics_tabs.py 的新分頁
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.addTab(self._build_dh_table(), 'DH 參數表')
         self.tabs.addTab(self._build_ik(), '反向運動學（IK）')
+        self.jac_tab = JacobianTab(self, MONO)
+        self.extra_tabs = [self.jac_tab]     # update_all() 時一併更新
+        self.tabs.addTab(self.jac_tab, 'Jacobian 與靜力')
         left.addWidget(self.tabs)
         right.addWidget(self._build_matrix())
         right.addWidget(self._build_tcp())
@@ -783,6 +788,8 @@ class TeachingWindow(QtWidgets.QWidget):
             self.refresh_ik_table()
         self.dh_table.setHorizontalHeaderLabels(
             ['i', 'αᵢ₋₁ (°)', 'aᵢ₋₁ (%s)' % unit, 'dᵢ (%s)' % unit, 'θᵢ (°)'])
+        for tab in self.extra_tabs:
+            tab.refresh(q)
 
     @staticmethod
     def _diff(T_a, T_b):

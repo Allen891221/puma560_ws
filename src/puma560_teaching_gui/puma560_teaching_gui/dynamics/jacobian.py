@@ -82,3 +82,27 @@ def singularity_factors(q: Sequence[float],
         elbow=robot.a3 * s3 + robot.d4 * c3,
         shoulder=(robot.a2 * math.cos(q[1]) + robot.a3 * math.cos(th23)
                   - robot.d4 * math.sin(th23)))
+
+
+NEAR_SINGULAR = 0.05     # 本專案自訂：正規化因子小於此值視為「接近奇異」（手腕約 2.9°）
+SINGULAR = 1e-6          # 小於此值視為奇異
+
+SINGULARITY_TEXT = {
+    'wrist': ('手腕奇異', 'Ẑ4 與 Ẑ6 共線，θ4 和 θ6 轉同一個方向；'
+                        '失去繞「同時垂直 Ẑ4 與 Ẑ5」那個方向的轉動。'),
+    'elbow': ('手肘奇異', '手臂伸直或完全折回；關節 2、3 無法再讓腕心沿「關節 2 軸到腕心」的連線伸縮。'),
+    'shoulder': ('肩部奇異', '腕心落在含 Ẑ1、平行 Ẑ2 的平面上；腕心失去沿 Ẑ2 方向的移動。'),
+}
+
+
+def near_singularities(q: Sequence[float], robot: Optional[Puma560] = None):
+    """回傳接近奇異的種類：[(名稱, 正規化因子的絕對值), ...]，沒有則為空串列。
+
+    手肘、肩部因子的單位是 m，先除以各自可能的最大值，才能用同一個門檻判斷。
+    """
+    robot = robot or _default_robot()
+    f = singularity_factors(q, robot)
+    forearm = math.hypot(robot.a3, robot.d4)
+    size = {'wrist': 1.0, 'elbow': forearm, 'shoulder': robot.a2 + forearm}
+    found = [(k, abs(getattr(f, k)) / size[k]) for k in size]
+    return [(k, v) for k, v in found if v < NEAR_SINGULAR]

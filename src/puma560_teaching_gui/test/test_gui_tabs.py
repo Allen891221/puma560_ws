@@ -1,0 +1,110 @@
+# -*- coding: utf-8 -*-
+"""階段 7：GUI 分頁（離屏執行，不需要 Gazebo）。沒有 source ROS 時略過。"""
+import os
+import sys
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, os.path.dirname(__file__))
+pytest.importorskip('rclpy')
+pytest.importorskip('PyQt5')
+from gui_harness import make_window  # noqa: E402
+from puma560_teaching_gui.dynamics.jacobian import (  # noqa: E402
+    jacobian, near_singularities, static_torque)
+
+EX = [60, -30, 30, 40, 45, -20]
+
+
+@pytest.fixture(scope='module')
+def gui():
+    return make_window()
+
+
+@pytest.fixture
+def win(gui):
+    _, w, node = gui
+    w.reset()
+    node.sent.clear()
+    return w
+
+
+def table(t):
+    return np.array([[float(t.item(r, c).text()) for c in range(t.columnCount())]
+                     for r in range(t.rowCount())])
+
+
+# ---- 既有功能 ----
+def test_existing_presets_ik_and_reset(win):
+    win.set_q(EX)
+    np.testing.assert_allclose(win.node.sent[-1], np.radians(EX), atol=1e-15)
+    win.solve_ik()
+    assert len(win.ik_result.solutions) == 8
+    T = win.robot.fk(win.q_rad())
+    for r in range(8):
+        win._on_ik_row(r, 0)
+        np.testing.assert_allclose(win.robot.fk(win.node.sent[-1]), T, atol=1e-9)
+        assert win.ik_table.item(r, 0).text().startswith('★')
+    win.sliders[0].setValue(123)
+    assert win.q_deg[0] == 12.3 and win.spins[0].value() == 12.3
+    win.reset()
+    assert win.q_deg == [0.0] * 6 and win.ik_result is None
+    assert all(win.ik_table.item(r, c).text() == ''
+               for r in range(8) for c in range(win.ik_table.columnCount()))
+
+
+# ---- 7A ----
+def test_jacobian_tab_matches_core(win):
+    win.set_q(EX)
+    q = np.radians(EX)
+    np.testing.assert_allclose(table(win.jac_tab.J_table), jacobian(q), atol=5.1e-5)
+    assert '-0.046372' in win.jac_tab.det_lab.text()
+    assert '正常' in win.jac_tab.state_lab.text()
+    F = [10, -5, 20, 1, 2, -3]
+    for sp, v in zip(win.jac_tab.F_spins, F):
+        sp.setValue(v)
+    np.testing.assert_allclose(table(win.jac_tab.tau_table)[0], static_torque(q, F), atol=5.1e-5)
+    win.jac_tab.clear_force()
+    assert not table(win.jac_tab.tau_table).any()
+
+
+def test_singularity_kind_and_lost_direction():
+    """三種奇異的分類，以及說明文字所說「失去的方向」確實動不了。"""
+    from puma560_teaching_gui.puma560_kinematics import Puma560
+    rb = Puma560()
+
+    def axes(q):
+        T, Z, P = np.eye(4), [], []
+        for Ti in rb.link_transforms(q):
+            T = T @ Ti
+            Z.append(T[:3, 2])
+            P.append(T[:3, 3])
+        return Z, P
+
+    def kinds(q):
+        return [k for k, _ in near_singularities(q, rb)]
+
+    q = np.radians([30, -20, 40, 50, 0, -30])
+    assert kinds(q) == ['wrist']
+    Z, _ = axes(q)
+    assert np.abs(np.cross(Z[3], Z[4]) @ jacobian(q)[3:, 3:]).max() < 1e-12
+
+    q = np.radians([30, -20, 0, 50, 45, -30])
+    q[2] = np.arctan2(-rb.d4, rb.a3)                      # a3·s3 + d4·c3 = 0
+    assert kinds(q) == ['elbow']
+    Z, P = axes(q)
+    u = P[5] - P[1]
+    u = u - (u @ Z[1]) * Z[1]                             # 關節 2 軸到腕心（垂直於軸）
+    # 關節 2、3 推不動；關節 1 因 d3 ≠ 0 仍有一點分量，所以說明文字只提關節 2、3
+    assert np.abs(u @ jacobian(q)[:3, 1:3]).max() < 1e-12
+    assert abs(np.linalg.det(jacobian(q))) < 1e-12
+    q = np.radians([30, 0, 40, 50, 45, -30])
+    r3 = q[2]
+    # a2·c2 + a3·c23 − d4·s23 = 0，展開成 A·c2 + B·s2 = 0
+    A = rb.a2 + rb.a3 * np.cos(r3) - rb.d4 * np.sin(r3)
+    B = -rb.a3 * np.sin(r3) - rb.d4 * np.cos(r3)
+    q[1] = np.arctan2(-A, B)
+    assert kinds(q) == ['shoulder']
+    Z, _ = axes(q)
+    assert np.abs(Z[1] @ jacobian(q)[:3]).max() < 1e-12
