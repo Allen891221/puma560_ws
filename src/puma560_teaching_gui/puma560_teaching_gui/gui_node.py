@@ -200,39 +200,36 @@ class TeachingWindow(QtWidgets.QWidget):
         self._load_limits()
 
         self.setWindowTitle('PUMA560 正向運動學教學（Craig 修正式 DH）')
+        # 左側固定顯示：拉桿、預設姿態、驗證區；右側為分頁，點標籤切換
         main = QtWidgets.QHBoxLayout(self)
         left = QtWidgets.QVBoxLayout()
-        right = QtWidgets.QVBoxLayout()
-        main.addLayout(left, 5)
-        main.addLayout(right, 6)
+        main.addLayout(left, 4)
 
         # 會改變手臂姿態的區塊；播放軌跡時鎖住
         self.motion_boxes = [self._build_sliders(), self._build_presets()]
         for b in self.motion_boxes:
             left.addWidget(b)
-        # 左下分頁：DH 參數表、反向運動學，以及 dynamics_tabs.py 的新分頁
-        self.tabs = QtWidgets.QTabWidget()
-        f = self.tabs.tabBar().font()       # 六個分頁要能同時顯示，標籤字小一點
-        f.setPointSizeF(f.pointSizeF() * 0.85)
-        self.tabs.tabBar().setFont(f)
-        self.tabs.addTab(self._build_dh_table(), 'DH 參數表')
+        left.addWidget(self._build_verify())
+        left.addStretch(1)
+
+        fk_page = QtWidgets.QWidget()
+        v = QtWidgets.QVBoxLayout(fk_page)
+        v.addWidget(self._build_matrix(), 5)
+        v.addWidget(self._build_tcp())
+        v.addWidget(self._build_dh_table(), 5)
         self.motion_boxes.append(self._build_ik())
-        self.tabs.addTab(self.motion_boxes[-1], '反向運動學（IK）')
         self.jac_tab = JacobianTab(self, MONO)
         self.dyn_tab = DynamicsTab(self, MONO)
         self.ctrl_tab = ControlTab(self, MONO, PRESETS)
         self.grav_tab = GravityTab(self, MONO)
         # update_all() 時一併更新
         self.extra_tabs = [self.jac_tab, self.dyn_tab, self.ctrl_tab, self.grav_tab]
-        self.tabs.addTab(self.jac_tab, 'Jacobian 與靜力')
-        self.tabs.addTab(self.dyn_tab, '動力學')
-        self.tabs.addTab(self.ctrl_tab, '軌跡與控制')
-        self.tabs.addTab(self.grav_tab, '重力補償')
-        left.addWidget(self.tabs)
-        right.addWidget(self._build_matrix())
-        right.addWidget(self._build_tcp())
-        right.addWidget(self._build_verify())
-        right.addStretch(1)
+        self.tabs = QtWidgets.QTabWidget()
+        for page, name in ((fk_page, '正向運動學'), (self.motion_boxes[-1], '反向運動學（IK）'),
+                           (self.jac_tab, 'Jacobian 與靜力'), (self.dyn_tab, '動力學'),
+                           (self.ctrl_tab, '軌跡與控制'), (self.grav_tab, '重力補償')):
+            self.tabs.addTab(page, name)
+        main.addWidget(self.tabs, 7)
 
         self.update_all(publish=True)
 
@@ -306,11 +303,11 @@ class TeachingWindow(QtWidgets.QWidget):
         for k, (name, q) in enumerate(PRESETS):
             b = QtWidgets.QPushButton(name)
             b.clicked.connect(lambda _=False, qq=q: self.set_q(qq))
-            lay.addWidget(b, k // 2, k % 2)
+            lay.addWidget(b, k, 0)
         b = QtWidgets.QPushButton('歸零（Reset）')
         b.setToolTip('關節全部歸零，並把單位、顯示矩陣、TCP 長度恢復預設')
         b.clicked.connect(self.reset)
-        lay.addWidget(b, 1, 1)
+        lay.addWidget(b, len(PRESETS), 0)
         return box
 
     def _build_dh_table(self):
@@ -377,7 +374,7 @@ class TeachingWindow(QtWidgets.QWidget):
         v.addWidget(self.ik_msg_lab)
 
         f = QtGui.QFont(MONO)
-        f.setPointSize(9)      # 11 欄要放得下完整的角度
+        f.setPointSize(11)     # 11 欄要放得下完整的角度
         self.ik_table = QtWidgets.QTableWidget(8, 11)
         self.ik_table.setFont(f)
         self.ik_table.setHorizontalHeaderLabels(
@@ -400,16 +397,16 @@ class TeachingWindow(QtWidgets.QWidget):
         # 固定列高，讓 8 組解不用捲動就能全部看到
         vh = self.ik_table.verticalHeader()
         vh.setSectionResizeMode(QtWidgets.QHeaderView.Fixed)
-        vh.setDefaultSectionSize(24)
+        vh.setDefaultSectionSize(30)
         self.ik_table.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
-        self.ik_table.setMinimumHeight(self.ik_table.horizontalHeader().sizeHint().height() + 8 * 24 + 6)
+        self.ik_table.setMinimumHeight(self.ik_table.horizontalHeader().sizeHint().height() + 8 * 30 + 6)
         for r in range(8):
             for c in range(11):
                 it = QtWidgets.QTableWidgetItem('')
                 it.setTextAlignment(QtCore.Qt.AlignCenter)
                 self.ik_table.setItem(r, c, it)
         self.ik_table.cellClicked.connect(self._on_ik_row)
-        v.addWidget(self.ik_table, 1)
+        v.addWidget(self.ik_table)
 
         note = QtWidgets.QLabel(
             '點選任一列即套用（以完整精度送出）。分支 = θ1 的 ±√、θ3 的 ±√、'
@@ -418,6 +415,7 @@ class TeachingWindow(QtWidgets.QWidget):
         note.setWordWrap(True)
         note.setStyleSheet('color: gray;')
         v.addWidget(note)
+        v.addStretch(1)
         # 輸入區＋8 組解比較高，螢幕不夠高時改用捲動，避免元件互相重疊
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
@@ -428,19 +426,19 @@ class TeachingWindow(QtWidgets.QWidget):
 
     def _build_ik_input(self):
         """手動輸入 ⁰₆T 的表格（上 3 列可編輯，最後一列固定 0 0 0 1）。"""
-        box = QtWidgets.QGroupBox('輸入 ⁰₆T（位置單位跟隨右側的 mm / m 設定）')
+        box = QtWidgets.QGroupBox('輸入 ⁰₆T（位置單位跟隨「正向運動學」分頁的 mm / m 設定）')
         h = QtWidgets.QHBoxLayout(box)
         f = QtGui.QFont(MONO)
-        f.setPointSize(10)
+        f.setPointSize(11)
         t = QtWidgets.QTableWidget(4, 4)
         t.setFont(f)
         t.verticalHeader().setVisible(False)
         t.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Stretch)
         vh = t.verticalHeader()
         vh.setSectionResizeMode(QtWidgets.QHeaderView.Fixed)
-        vh.setDefaultSectionSize(22)
+        vh.setDefaultSectionSize(26)
         t.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
-        t.setFixedHeight(t.horizontalHeader().sizeHint().height() + 4 * 22 + 4)
+        t.setFixedHeight(t.horizontalHeader().sizeHint().height() + 4 * 26 + 4)
         for r in range(4):
             for c in range(4):
                 it = QtWidgets.QTableWidgetItem('')
@@ -701,7 +699,7 @@ class TeachingWindow(QtWidgets.QWidget):
         return box
 
     def _build_verify(self):
-        box = QtWidgets.QGroupBox('驗證區：tf2（link_0 → link_6）vs DH 公式')
+        box = QtWidgets.QGroupBox('驗證區：tf2 與 DH 公式的最大誤差')
         g = QtWidgets.QGridLayout(box)
         self.v_cmd_lab = QtWidgets.QLabel('等待 TF…')
         self.v_cmd_lab.setFont(MONO)
@@ -713,18 +711,18 @@ class TeachingWindow(QtWidgets.QWidget):
             w.setAlignment(QtCore.Qt.AlignCenter)
             w.setMinimumWidth(90)
         g.addWidget(QtWidgets.QLabel('① TF vs DH(拉桿角度)：'), 0, 0)
-        g.addWidget(self.v_cmd_lab, 0, 1)
-        g.addWidget(self.v_cmd_status, 0, 2)
-        g.addWidget(QtWidgets.QLabel('② TF vs DH(實際關節角)：'), 1, 0)
-        g.addWidget(self.v_model_lab, 1, 1)
-        g.addWidget(self.v_model_status, 1, 2)
+        g.addWidget(self.v_cmd_status, 0, 1)
+        g.addWidget(self.v_cmd_lab, 1, 0, 1, 2)
+        g.addWidget(QtWidgets.QLabel('② TF vs DH(實際關節角)：'), 2, 0)
+        g.addWidget(self.v_model_status, 2, 1)
+        g.addWidget(self.v_model_lab, 3, 0, 1, 2)
         note = QtWidgets.QLabel(
             '① 就是「Gazebo 手臂的 {6}」與「GUI 用 DH 算出的 ⁰₆T」的比較；手臂移動途中會暫時變紅，到位後應恢復綠色。\n'
             '② 用 /joint_states 的實際角度代入 DH，與同一時間戳的 TF 比較，用來檢查 URDF 座標系本身是否等於 DH（移動中也應為綠色）。')
         note.setWordWrap(True)
         note.setStyleSheet('color: gray;')
-        g.addWidget(note, 2, 0, 1, 3)
-        g.setColumnStretch(1, 1)
+        g.addWidget(note, 4, 0, 1, 2)
+        g.setColumnStretch(0, 1)
         return box
 
     # ----------------------------------------------------------------
@@ -867,7 +865,7 @@ class TeachingWindow(QtWidgets.QWidget):
         try:
             T_tf = self.node.lookup_06()
             pos, rot = self._diff(T_tf, self.robot.fk(self.q_rad()))
-            self.v_cmd_lab.setText('最大位置誤差 %.6f mm　旋轉誤差 %.2e' % (pos, rot))
+            self.v_cmd_lab.setText('位置 %.6f mm　旋轉 %.2e' % (pos, rot))
             self._set_status(self.v_cmd_status, pos < POS_TOL_MM and rot < ROT_TOL)
         except Exception as e:
             self.v_cmd_lab.setText('TF 查不到：%s' % type(e).__name__)
@@ -881,7 +879,7 @@ class TeachingWindow(QtWidgets.QWidget):
             self.v_model_status.setStyleSheet('')
         else:
             pos, rot = self._diff(T_sync, self.robot.fk(q_js))
-            self.v_model_lab.setText('最大位置誤差 %.6f mm　旋轉誤差 %.2e' % (pos, rot))
+            self.v_model_lab.setText('位置 %.6f mm　旋轉 %.2e' % (pos, rot))
             self._set_status(self.v_model_status, pos < POS_TOL_MM and rot < ROT_TOL)
 
 

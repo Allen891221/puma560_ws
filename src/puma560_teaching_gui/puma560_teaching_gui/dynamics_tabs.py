@@ -37,7 +37,7 @@ class NumberTable(QtWidgets.QTableWidget):
     def __init__(self, font, rows, cols, row_bg=None):
         super().__init__(len(rows), len(cols))
         f = QtGui.QFont(font)
-        f.setPointSize(10)
+        f.setPointSize(12)
         self.setFont(f)
         self.setHorizontalHeaderLabels(cols)
         self.setVerticalHeaderLabels(rows)
@@ -49,8 +49,8 @@ class NumberTable(QtWidgets.QTableWidget):
         self.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Stretch)
         self.setMinimumWidth(100)
         self.verticalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Fixed)
-        self.verticalHeader().setDefaultSectionSize(24)
-        self.setFixedHeight(self.horizontalHeader().sizeHint().height() + 24 * len(rows) + 4)
+        self.verticalHeader().setDefaultSectionSize(30)
+        self.setFixedHeight(self.horizontalHeader().sizeHint().height() + 30 * len(rows) + 4)
         for r in range(len(rows)):
             for c in range(len(cols)):
                 it = QtWidgets.QTableWidgetItem('')
@@ -373,8 +373,7 @@ class ControlTab(_ScrollTab):
         line.addStretch(1)
         self.box.addLayout(line)
         self.plot = TorquePlot()
-        self.box.addWidget(self.plot)
-        self.box.addStretch(1)
+        self.box.addWidget(self.plot, 1)
         self._rebuild_goals()
         self._message('設定終點後按「計算」。')
         self._update_buttons()
@@ -685,13 +684,10 @@ class GravityTab(_ScrollTab):
         self.res_lab = QtWidgets.QLabel()
         self.box.addWidget(self.res_lab)
         self.plot = DriftPlot()
-        if self.plot.canvas is not None:
-            self.plot.canvas.setMinimumHeight(210)
-        self.box.addWidget(self.plot)
+        self.box.addWidget(self.plot, 1)
         self.note('會另外開一個有重力、關節為力矩控制的 Gazebo，教學用的手臂不受影響。放開前先把手臂帶回'
                   '起始姿態，放開後沒有位置回授。只驗證靜態重力項 G(Θ)，沒有驗證 M 和 V；'
                   '垂下的快慢受 URDF 的阻尼與速度上限影響，不代表實機。')
-        self.box.addStretch(1)
         self._message('選姿態與比例後按「開始」。同一姿態的結果會疊在一起比較。')
         self._redraw()
         self._update_buttons()

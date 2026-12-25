@@ -159,6 +159,25 @@ def test_ik_table_text_not_truncated(gui, win):
     assert not bad
 
 
+def test_every_page_fits_without_scrolling(gui, win):
+    """預設視窗大小下，每個分頁（含展開的 ⁰₆T 輸入區）都不必捲動。"""
+    app = gui[0]
+    win.resize(1350, 860)
+    win.show()
+    win.ik_in_toggle.setChecked(True)
+    left = {}
+    for k in range(win.tabs.count()):
+        win.tabs.setCurrentIndex(k)
+        app.processEvents()
+        page = win.tabs.widget(k)
+        if hasattr(page, 'verticalScrollBar'):
+            left[win.tabs.tabText(k)] = page.verticalScrollBar().maximum()
+    size = win.width(), win.height()
+    win.ik_in_toggle.setChecked(False)
+    win.hide()
+    assert size == (1350, 860) and len(left) == 5 and not any(left.values()), left
+
+
 # ---- 7C ----
 def test_speed_limit_matches_urdf():
     p = os.path.join(os.path.dirname(__file__), '..', '..', 'puma560_description', 'urdf',
