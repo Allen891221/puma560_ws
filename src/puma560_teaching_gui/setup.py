@@ -20,6 +20,7 @@ setup(
     entry_points={
         'console_scripts': [
             'teaching_gui = puma560_teaching_gui.gui_node:main',
+            'gravity_compensation = puma560_teaching_gui.gravity_compensation:main',
         ],
     },
 )

@@ -15,6 +15,9 @@
     base_height   : {0} 原點離地高度 [m]（只影響 world→link_0，不影響 ⁰₆T）
     use_gazebo    : true/false  是否加入 ros2_control 與 gz_ros2_control 外掛
     controllers_file : 控制器 yaml 的絕對路徑（use_gazebo=true 時使用）
+    dynamics      : true/false  動力學模式：慣性改用 dynamics_params.yaml，控制介面改為 effort。
+                    預設 false = 教學模式（示意慣性、position）
+    initial_deg   : Gazebo 中六軸的起始角度（度，以空白分隔）
   ======================================================================
 -->
 <robot name="puma560" xmlns:xacro="http://www.ros.org/wiki/xacro">
@@ -24,6 +27,8 @@
   <xacro:arg name="base_height" default="1.0"/>
   <xacro:arg name="use_gazebo" default="false"/>
   <xacro:arg name="controllers_file" default=""/>
+  <xacro:arg name="dynamics" default="false"/>
+  <xacro:arg name="initial_deg" default="0 0 0 0 0 0"/>
 
   <xacro:property name="show_axes" value="$(arg show_axes)"/>
   <xacro:property name="base_height" value="$(arg base_height)"/>
@@ -110,6 +115,35 @@
     </inertial>
   </xacro:macro>
 
+  <!-- 各連桿的慣性。教學模式：示意值（m、i）；動力學模式：dynamics_params.yaml。
+       URDF 的 <inertial> 以質心為原點、慣性對質心，軸向平行 {idx}，與 dynamics_params.yaml 定義相同。
+
+       ⚠ 動力學模式有兩處「非文獻值」，只存在於 Gazebo 模型，dynamics_params.yaml 保留論文原值：
+         link 1：論文未提供 m、Pc、Ixx、Iyy，但 Gazebo 需要非零質量，所以放暫定值。
+                 關節 1 的軸是鉛直的，這些值不影響任何一軸的 G(Θ)。
+         link 3：論文 Izz = 0.086 大於 Ixx + Iyy = 0.0785，不符合剛體條件，Gazebo 會拒收整個模型，
+                 所以取能被接受的最大值 Ixx + Iyy。G(Θ) 只和質量、質心有關，不受影響。 -->
+  <xacro:property name="dyn_links" value="${xacro.load_yaml('$(find puma560_description)/config/dynamics_params.yaml')['links']}"/>
+  <xacro:property name="link1_gazebo" value="${dict(m=5.0, Pc=[0.0, 0.0, 0.0], Ixx=0.2, Iyy=0.2)}"/>  <!-- 非文獻值 -->
+  <xacro:macro name="link_inertial" params="idx m i">
+    <xacro:if value="$(arg dynamics)">
+      <xacro:property name="L" value="${dyn_links[idx-1]}"/>
+      <xacro:property name="mass" value="${link1_gazebo['m'] if idx == 1 else L['m']}"/>
+      <xacro:property name="Pc" value="${link1_gazebo['Pc'] if idx == 1 else L['Pc']}"/>
+      <xacro:property name="Ixx" value="${link1_gazebo['Ixx'] if idx == 1 else L['I_diag'][0]}"/>
+      <xacro:property name="Iyy" value="${link1_gazebo['Iyy'] if idx == 1 else L['I_diag'][1]}"/>
+      <xacro:property name="Izz" value="${Ixx + Iyy if idx == 3 else L['I_diag'][2]}"/>  <!-- link 3：非文獻值 -->
+      <inertial>
+        <origin xyz="${Pc[0]} ${Pc[1]} ${Pc[2]}" rpy="0 0 0"/>
+        <mass value="${mass}"/>
+        <inertia ixx="${Ixx}" ixy="0" ixz="0" iyy="${Iyy}" iyz="0" izz="${Izz}"/>
+      </inertial>
+    </xacro:if>
+    <xacro:unless value="$(arg dynamics)">
+      <xacro:simple_inertial m="${m}" i="${i}"/>
+    </xacro:unless>
+  </xacro:macro>
+
   <!-- ================================================================
        DH 巨集：由 DH 表第 idx 列產生 joint_idx（link_{idx-1} → link_idx）
 
@@ -177,7 +211,7 @@
     <xacro:cyl_y r="0.120" y0="-0.150" y1="0.012" mat="body"/>       <!-- 肩部圓筒 -->
     <xacro:cyl_y r="0.075" y0="-0.162" y1="-0.150" mat="dark"/>      <!-- 肩部端蓋 -->
     <xacro:frame_axes L="0.24" r="0.005"/>
-    <xacro:simple_inertial m="5.0" i="0.1"/>
+    <xacro:link_inertial idx="1" m="5.0" i="0.1"/>
   </link>
 
   <!-- link_2 = {2}：上臂（mesh），沿 X2 長 a2，肩端大、肘端小 -->
@@ -185,7 +219,7 @@
     <xacro:mesh_visual file="upper_arm.stl" mat="body"/>
     <xacro:cyl_z r="0.060" z0="0.0" z1="0.016" mat="dark"/>          <!-- 肩關節軸蓋 -->
     <xacro:frame_axes L="0.20"/>
-    <xacro:simple_inertial m="4.0" i="0.08"/>
+    <xacro:link_inertial idx="2" m="4.0" i="0.08"/>
   </link>
 
   <!-- link_3 = {3}：前臂（mesh）。原點在 {2} 的 [a2, 0, d3]，與上臂並排（偏移 d3）；
@@ -194,7 +228,7 @@
     <xacro:mesh_visual file="forearm.stl" mat="body"/>
     <xacro:cyl_z r="0.045" z0="0.070" z1="0.080" mat="dark"/>        <!-- 肘關節軸蓋 -->
     <xacro:frame_axes L="0.16"/>
-    <xacro:simple_inertial m="2.0" i="0.03"/>
+    <xacro:link_inertial idx="3" m="2.0" i="0.03"/>
   </link>
 
   <!-- link_4 = {4}：原點在腕心，Z4 沿前臂方向（前臂位於 −Z4 側）。深灰色手腕外殼 -->
@@ -202,7 +236,7 @@
     <xacro:cyl_z r="0.043" z0="-0.072" z1="-0.040" mat="dark"/>
     <xacro:cyl_z r="0.036" z0="-0.040" z1="-0.022" mat="dark"/>
     <xacro:frame_axes L="0.09" r="0.003"/>
-    <xacro:simple_inertial m="0.5" i="0.002"/>
+    <xacro:link_inertial idx="4" m="0.5" i="0.002"/>
   </link>
 
   <!-- link_5 = {5}：原點在腕心，手腕彎曲軸 Z5 -->
@@ -214,7 +248,7 @@
     </visual>
     <xacro:cyl_z r="0.026" z0="-0.046" z1="0.046" mat="dark"/>
     <xacro:frame_axes L="0.12" r="0.003"/>
-    <xacro:simple_inertial m="0.3" i="0.001"/>
+    <xacro:link_inertial idx="5" m="0.3" i="0.001"/>
   </link>
 
   <!-- link_6 = {6}：原點在腕心（d6 = 0），Z6 指向工具法蘭 -->
@@ -229,7 +263,7 @@
     <xacro:cyl_z r="0.020" z0="0.030" z1="0.052" mat="metal"/>
     <xacro:cyl_z r="0.032" z0="0.052" z1="0.060" mat="metal"/>       <!-- 工具法蘭 -->
     <xacro:frame_axes L="0.15" r="0.003"/>
-    <xacro:simple_inertial m="0.2" i="0.0005"/>
+    <xacro:link_inertial idx="6" m="0.2" i="0.0005"/>
   </link>
 
   <!-- 由 DH 表自動產生 joint_1 ~ joint_6 -->
@@ -245,12 +279,17 @@
       <xacro:macro name="ctrl_joint" params="idx">
         <xacro:property name="lim" value="${limits['joint_' + str(idx)]}"/>
         <joint name="joint_${idx}">
-          <command_interface name="position">
-            <param name="min">${radians(lim[0])}</param>
-            <param name="max">${radians(lim[1])}</param>
-          </command_interface>
+          <xacro:if value="$(arg dynamics)">
+            <command_interface name="effort"/>
+          </xacro:if>
+          <xacro:unless value="$(arg dynamics)">
+            <command_interface name="position">
+              <param name="min">${radians(lim[0])}</param>
+              <param name="max">${radians(lim[1])}</param>
+            </command_interface>
+          </xacro:unless>
           <state_interface name="position">
-            <param name="initial_value">0.0</param>
+            <param name="initial_value">${radians(float('$(arg initial_deg)'.split()[idx-1]))}</param>
           </state_interface>
           <state_interface name="velocity"/>
         </joint>

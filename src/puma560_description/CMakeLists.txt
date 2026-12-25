@@ -29,6 +29,11 @@ if(BUILD_TESTING)
     COMMAND python3 -m pytest -p no:anyio
             ${CMAKE_CURRENT_SOURCE_DIR}/test/test_urdf_matches_dh.py --junit-xml=${_result}
     RESULT_FILE ${_result})
+  set(_result ${CMAKE_BINARY_DIR}/test_results/${PROJECT_NAME}/test_urdf_dynamics.xunit.xml)
+  ament_add_test(test_urdf_dynamics
+    COMMAND python3 -m pytest -p no:anyio
+            ${CMAKE_CURRENT_SOURCE_DIR}/test/test_urdf_dynamics.py --junit-xml=${_result}
+    RESULT_FILE ${_result})
 endif()
 
 ament_package()

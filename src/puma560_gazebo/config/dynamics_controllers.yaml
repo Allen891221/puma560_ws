@@ -1,0 +1,16 @@
+# 動力學模式（dynamics.launch.py）的控制器
+controller_manager:
+  ros__parameters:
+    update_rate: 200  # Hz
+
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+
+    # topic /forward_effort_controller/commands（std_msgs/Float64MultiArray，6 個值，N·m）
+    forward_effort_controller:
+      type: forward_command_controller/ForwardCommandController
+
+forward_effort_controller:
+  ros__parameters:
+    joints: [joint_1, joint_2, joint_3, joint_4, joint_5, joint_6]
+    interface_name: effort

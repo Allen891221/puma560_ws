@@ -178,6 +178,22 @@ python3 src/puma560_teaching_gui/scripts/make_all_figures.py
 tools/integration_check/run.sh
 ```
 
+### 重力補償驗證（獨立的動力學模式）
+
+開啟重力、關節改用力矩控制，檢查 τ = s·G(Θ) 能否撐住手臂。不含 GUI，和教學模式互不影響。
+
+```bash
+ros2 launch puma560_gazebo dynamics.launch.py scale:=1.0 initial_deg:="0 -30 30 0 45 0"
+```
+
+`scale` 可改成 0（不補償）或 0.8（補償不足）。放開前節點會先把手臂帶回起始姿態，放開後沒有位置回授。
+
+```bash
+python3 tools/gravity_check/run.py
+```
+
+上面這行會跑完 12 組實驗並產生圖 8（約 1 分鐘，不開視窗）。只驗證靜態重力項 G(Θ)；做法、限制與兩處非文獻值見 [`03_gazebo_gravity.md`](docs/dynamics/03_gazebo_gravity.md)。
+
 ---
 
 ## 5. DH 參數與 URDF 原理
@@ -306,9 +322,12 @@ u   = c1·px + s1·py
 │   ├── scripts/generate_meshes.py  ← build 時產生上臂、前臂 mesh
 │   ├── launch/display.launch.py    ← RViz2 + joint_state_publisher_gui
 │   ├── rviz/puma560.rviz
-│   └── test/test_urdf_matches_dh.py
+│   └── test/                       ← URDF 對 DH、URDF 位能對 G(Θ)
 ├── puma560_gazebo/             # ament_cmake
 │   ├── worlds/teaching.sdf         ← 重力 0、地板、光源
+│   ├── worlds/dynamics.sdf         ← 同上，但重力 −9.81
+│   ├── config/dynamics_controllers.yaml ← 力矩控制器
+│   ├── launch/dynamics.launch.py   ← 重力補償驗證
 │   ├── config/controllers.yaml     ← forward_position_controller + joint_state_broadcaster
 │   └── launch/teaching.launch.py   ← 主要 launch
 └── puma560_teaching_gui/       # ament_python
@@ -317,11 +336,13 @@ u   = c1·px + s1·py
     ├── puma560_teaching_gui/dynamics_tabs.py        ← 三個動力學分頁
     ├── puma560_teaching_gui/dynamics/               ← 純 Python：Jacobian、動力學、軌跡、控制、模擬
     ├── scripts/                                     ← 產生圖表與 CSV
+    ├── puma560_teaching_gui/gravity_compensation.py ← 重力補償節點（dynamics.launch.py 使用）
     └── test/
 
 ~/puma560_ws/
 ├── docs/                       # 示範影片、README 截圖、動力學筆記
 ├── results/                    # 實驗圖、CSV、驗收紀錄
+├── tools/gravity_check/        # 重力補償實驗，產生圖 8
 ├── tools/integration_check/    # 在 Gazebo 走完整流程的自動驗收
 └── tools/record_demo/          # 錄製示範影片的工具（見該目錄的 README）
 ```

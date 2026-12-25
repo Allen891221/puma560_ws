@@ -38,13 +38,14 @@ def load_yaml(name):
         return yaml.safe_load(f)
 
 
-def save_figure(fig, name, title, settings, facts):
+def save_figure(fig, name, title, settings, facts,
+                command='python3 src/puma560_teaching_gui/scripts/make_all_figures.py'):
     """存成 300 dpi PNG，並寫一份同名 .md 說明（指令、設定、圖中事實）。"""
     os.makedirs(RESULTS, exist_ok=True)
     fig.savefig(os.path.join(RESULTS, name + '.png'), dpi=300, facecolor='white')
     plt.close(fig)
     lines = ['# ' + title, '', '![](%s.png)' % name, '', '## 產生指令', '', '```bash',
-             'python3 src/puma560_teaching_gui/scripts/make_all_figures.py', '```', '',
+             command, '```', '',
              '## 設定', ''] + ['- ' + s for s in settings] + \
             ['', '## 圖中看到的事實', ''] + ['- ' + s for s in facts] + \
             ['', '> 數字由程式依本次計算結果自動填入；解讀請自行撰寫。', '']
