@@ -29,11 +29,16 @@ def rne(T_links: Sequence[np.ndarray], qd: Sequence[float], qdd: Sequence[float]
     Ic     ：各連桿對「質心」的慣性張量，座標軸與 {i} 平行（kg·m²）
     vd0    ：基座加速度 ⁰v̇₀ = 重力加速度的反方向。
              {0} 的 Z 軸朝上時為 [0, 0, +9.81]；不計重力時為 [0, 0, 0]
+
+    同一姿態可一次算 K 組：qd、qdd 給 (n, K)、vd0 給 (3, K)，回傳 (n, K)，
+    每個 column 是一組獨立的輸入。求 M 時用它省下重複的往外、往回傳。
     """
     n = len(T_links)
-    w = np.zeros(3)
-    wd = np.zeros(3)
+    qd = np.asarray(qd, dtype=float)
+    qdd = np.asarray(qdd, dtype=float)
     vd = np.asarray(vd0, dtype=float)
+    w = np.zeros(vd.shape)
+    wd = np.zeros(vd.shape)
     F, N = [], []
 
     # ---- 往外傳：速度、加速度 → 每根連桿的 F、N ----
@@ -45,15 +50,15 @@ def rne(T_links: Sequence[np.ndarray], qd: Sequence[float], qdd: Sequence[float]
         w_in = R @ w
         # w_in × θ̇Ẑ = [wy·θ̇, −wx·θ̇, 0]
         wd = R @ wd + np.array([w_in[1] * qd[i], -w_in[0] * qd[i], qdd[i]])
-        w = w_in + np.array([0.0, 0.0, qd[i]])
+        w = w_in
+        w[2] += qd[i]                     # + θ̇Ẑ
         vdc = cross(wd, Pc[i]) + cross(w, cross(w, Pc[i])) + vd
         F.append(m[i] * vdc)
         N.append(Ic[i] @ wd + cross(w, Ic[i] @ w))
 
     # ---- 往回傳：力、力矩 → 關節力矩 ----
-    tau = np.zeros(n)
-    f = np.zeros(3)                       # 末端沒有外力
-    nn = np.zeros(3)
+    tau = np.zeros(qd.shape)
+    f = nn = None                         # 末端沒有外力
     for i in range(n - 1, -1, -1):
         if i < n - 1:
             R = T_links[i + 1][:3, :3]    # ^i_{i+1} R
