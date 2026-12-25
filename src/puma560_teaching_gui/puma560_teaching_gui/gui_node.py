@@ -103,7 +103,7 @@ class TeachingNode(Node):
         self.declare_parameter('command_topic', '/forward_position_controller/commands')
         topic = self.get_parameter('command_topic').value
         self.pub = self.create_publisher(Float64MultiArray, topic, 10)
-        self.js_hist = deque(maxlen=50)   # (stamp, q[6])，依名稱對應後的關節角
+        self.js_hist = deque(maxlen=400)  # (stamp, q[6])，依名稱對應；約 2 秒，電腦忙碌時 TF 會落後
         self.create_subscription(JointState, '/joint_states', self._on_js, 20)
         self.synced = None                # 最近一次時間戳相同的 (ns, q, T)
         self.tf_buffer = Buffer()

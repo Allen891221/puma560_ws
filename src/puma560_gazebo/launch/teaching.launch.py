@@ -23,6 +23,8 @@ from launch.substitutions import Command, LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
+from puma560_teaching_gui.launch_utils import shutdown_all
+
 
 def generate_launch_description():
     desc_pkg = get_package_share_directory('puma560_description')
@@ -95,7 +97,8 @@ def generate_launch_description():
     teaching_gui = Node(
         package='puma560_teaching_gui', executable='teaching_gui',
         parameters=[{'use_sim_time': True, 'joint_limits': joint_limits}],
-        condition=IfCondition(gui), output='screen')
+        condition=IfCondition(gui), output='screen',
+        on_exit=shutdown_all('教學 GUI 已關閉'))      # 關掉 GUI 視窗就全部結束
 
     rviz_node = Node(
         package='rviz2', executable='rviz2', arguments=['-d', rviz_file],

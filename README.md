@@ -77,6 +77,8 @@ ros2 launch puma560_gazebo teaching.launch.py
 ros2 launch puma560_gazebo teaching.launch.py rviz:=true
 ```
 
+關掉教學 GUI 視窗，Gazebo 與其他節點會一起結束（也可以在 Terminal 按 `Ctrl+C`）。
+
 | 參數 | 預設 | 說明 |
 |---|---|---|
 | `rviz` | `false` | `true`：開啟 RViz2，顯示每個 link 的 TF 座標軸與名稱 |

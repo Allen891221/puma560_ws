@@ -37,8 +37,8 @@ source ~/puma560_ws/install/setup.bash && ros2 launch puma560_gazebo teaching.la
 
 ### 關閉
 
-1. 關掉教學 GUI。
-2. 回到 Terminal 按 `Ctrl+C`，**等提示字元回來**。
+關掉**教學 GUI** 視窗，Gazebo 會跟著關閉，Terminal 約數秒後回到提示字元。
+只關 Gazebo 視窗不會結束，要關教學 GUI，或在 Terminal 按 `Ctrl+C`。
 
 > 一定要等上一次完全結束，才能再啟動。兩個模擬同時存在會互相干擾，手臂可能不動（處理方法見第 9 節）。
 

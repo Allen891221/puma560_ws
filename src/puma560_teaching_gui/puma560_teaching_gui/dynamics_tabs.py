@@ -20,6 +20,7 @@ from puma560_teaching_gui.dynamics.jacobian import (
 from puma560_teaching_gui.dynamics.controllers import KINDS, NAMES
 from puma560_teaching_gui.dynamics.model import PumaDynamics, load_config
 from puma560_teaching_gui.dynamics.simulate import run_case, torque_breakdown
+from puma560_teaching_gui.launch_utils import gazebo_descendants, kill_gazebo
 from puma560_teaching_gui.puma560_kinematics import fit_to_limits
 
 BLUE_BG, ORANGE_BG, GRAY_BG = '#dbe9ff', '#ffe8cc', '#eeeeee'
@@ -248,7 +249,7 @@ class Plot(QtWidgets.QWidget):
         super().__init__()
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        self.canvas = None
+        self.canvas = self.pending = None
         try:
             import matplotlib
             from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg
@@ -264,6 +265,21 @@ class Plot(QtWidgets.QWidget):
         # 滾輪留給分頁捲動
         self.canvas.wheelEvent = lambda e: e.ignore()
         lay.addWidget(self.canvas)
+
+    def show_data(self, *args):
+        """以 args 重畫。沒有顯示時先記著，切換過來再畫：畫圖約需 0.1～0.2 秒，會拖慢計算與播放。"""
+        self.pending = args
+        if self.isVisible():
+            self._flush()
+
+    def _flush(self):
+        if self.pending is not None:
+            args, self.pending = self.pending, None
+            self.draw(*args)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._flush()
 
 
 class TorquePlot(Plot):
@@ -502,8 +518,8 @@ class ControlTab(_ScrollTab):
         self._update_buttons()
 
     def _draw(self):
-        self.plot.draw(self.terms, self.joint_combo.currentIndex(),
-                       self.result.T if self.result is not None else 0.0)
+        self.plot.show_data(self.terms, self.joint_combo.currentIndex(),
+                            self.result.T if self.result is not None else 0.0)
 
     # ---- 播放 ----
     def play_problem(self):
@@ -718,19 +734,8 @@ class GravityTab(_ScrollTab):
         G = self.model.G(np.radians(self.pose_deg()))
         self.G_lab.setText('G2 = %s、G3 = %s N·m' % (_num(G[1], '%.2f'), _num(G[2], '%.2f')))
 
-    def showEvent(self, event):
-        super().showEvent(event)
-        if self.plot_dirty:
-            self._draw_plot()
-
-    def _draw_plot(self):
-        """分頁沒有顯示時先不畫，等切換過來再畫：畫圖約需 0.1 秒，會拖慢其他分頁的計算與播放。"""
-        self.plot_dirty = not self.isVisible()
-        if not self.plot_dirty:
-            self.plot.draw(self.runs, self.SECONDS)
-
     def _redraw(self):
-        self._draw_plot()
+        self.plot.show_data(self.runs, self.SECONDS)
         lines = []
         for run in self.runs:
             if run['data']:
@@ -773,6 +778,7 @@ class GravityTab(_ScrollTab):
         self.runs.append({'q0': pose, 'scale': scale, 'data': []})
         self.read_pos, self.tail, self.lines = 0, b'', []
         self.stopping = self.finished = False
+        self.gazebo = []
         self.t_start = self.t_draw = time.monotonic()
         self._message('啟動 Gazebo 中（約十秒）…')
         self._redraw()
@@ -828,6 +834,7 @@ class GravityTab(_ScrollTab):
         if self.running and not self.stopping:
             self.stopping = True
             self.t_kill = time.monotonic() + 2.0
+            self.gazebo = gazebo_descendants(self.proc.pid)
             self._signal(signal.SIGINT)
             self._message('關閉 Gazebo 中…')
             self._update_buttons()
@@ -840,7 +847,9 @@ class GravityTab(_ScrollTab):
 
     def _end(self):
         self.timer.stop()
-        self._signal(signal.SIGKILL)           # Gazebo 有時不理會 SIGINT；確保沒有殘留
+        # Gazebo 有時不理會 SIGINT；它的 server、gui 又在別的 process group，所以逐一確認
+        kill_gazebo(self.gazebo)
+        self._signal(signal.SIGKILL)
         self.proc.wait()
         self.proc = None
         self.log.close()
@@ -860,6 +869,7 @@ class GravityTab(_ScrollTab):
     def shutdown(self):
         """關閉視窗前呼叫：結束本分頁啟動的 Gazebo。"""
         if self.running:
+            self.gazebo = gazebo_descendants(self.proc.pid)
             self._signal(signal.SIGINT)
             try:
                 self.proc.wait(2.0)

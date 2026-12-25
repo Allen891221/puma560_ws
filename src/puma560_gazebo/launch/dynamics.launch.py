@@ -14,13 +14,15 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription,
-                            RegisterEventHandler, Shutdown)
+                            RegisterEventHandler)
 from launch.conditions import UnlessCondition
 from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import Command, LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+
+from puma560_teaching_gui.launch_utils import shutdown_all
 
 
 def generate_launch_description():
@@ -69,7 +71,7 @@ def generate_launch_description():
                      'live': ParameterValue(LaunchConfiguration('live'), value_type=bool),
                      'duration': ParameterValue(LaunchConfiguration('duration'), value_type=float),
                      'record_file': ParameterValue(LaunchConfiguration('record_file'), value_type=str)}],
-        on_exit=Shutdown())
+        on_exit=shutdown_all('重力補償節點已結束'))
 
     return LaunchDescription([
         DeclareLaunchArgument('scale', default_value='1.0', description='補償比例 s：τ = s·G(Θ)'),
