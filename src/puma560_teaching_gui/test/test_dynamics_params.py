@@ -2,13 +2,13 @@
 """階段 3：檢查 dynamics_params.yaml 的座標系轉換。
 
 同一支手臂有兩份互相獨立的座標系寫法：
-  本專案 yaml  ：由修正式 DH 的來源（RTB-M）轉到本專案 {i}
+  本專案 yaml  ：由 Armstrong 1986 的修正式 DH 座標系轉到本專案 {i}
   下方 STD_*   ：標準 DH 的來源（RTB-P），數值照抄
 兩者算出的質心世界座標與慣性若一致，代表座標轉換沒有弄錯正負號或軸向。
 （這只檢查「轉換」，不能證明數值與論文原文相同。）
 
-兩份來源本身有兩處衝突，測試中明確標出，核對論文後要移除：
-  link 3 的 Izz（0.066 / 0.086）、link 4 質心的正負號（−0.019 / +0.019）
+RTB-P 有一處與論文 Table 5 不同：link 4 質心的正負號相反（論文為 −0.019）。
+本專案以論文為準，測試中只對這一項變號。
 """
 import math
 import os
@@ -64,15 +64,12 @@ def test_frames_agree_with_standard_dh_source(links):
             assert links[i]['m'] == STD_M[i]
             r_std = np.array(STD_R[i], dtype=float)
             if i == 4:
-                # 已知差異：兩份來源的 link 4 質心正負號相反（±0.019），待核對論文
+                # RTB-P 的正負號與論文 Table 5 相反，以論文為準
                 r_std = -r_std
             # 兩份來源的位數不同（0.014 / 0.0141、0.0203 / 0.02032），容許 0.15 mm
             np.testing.assert_allclose(T[:3, :3] @ links[i]['Pc'] + T[:3, 3],
                                        std[i][:3, :3] @ r_std + std[i][:3, 3], atol=1.5e-4)
             I_std = np.diag(STD_I[i])
-            if i == 3:
-                # 已知差異：Izz3（標準 DH 的 Iyy）0.066 / 0.086，待核對論文；其餘分量仍要一致
-                I_std[1, 1] = links[3]['I_diag'][2]
             np.testing.assert_allclose(T[:3, :3] @ np.diag(links[i]['I_diag']) @ T[:3, :3].T,
                                        std[i][:3, :3] @ I_std @ std[i][:3, :3].T, atol=1e-12)
 
@@ -85,7 +82,14 @@ def test_link3_com_is_toward_wrist(links):
 
 
 def test_inertia_is_physical(links):
-    """主慣性矩必須為正，且任兩個之和不小於第三個。"""
+    """主慣性矩必須為正，且任兩個之和不小於第三個（在量測誤差內）。
+
+    link 3 的原始值 0.066 + 0.0125 = 0.0785 < 0.086，略違反不等式。論文說明 link 3
+    單獨的值是「含手腕的量測值」減去手腕而得，所以誤差取自 Table 6 的
+    Link 3 With Wrist：0.192±4%、0.0154±5%、0.212±4%，以 RMS 合成。
+    """
+    tol3 = np.sqrt((0.192 * 0.04) ** 2 + (0.0154 * 0.05) ** 2 + (0.212 * 0.04) ** 2)
     for i in range(2, 7):
         a, b, c = sorted(links[i]['I_diag'])
-        assert a > 0 and a + b >= c
+        assert a > 0
+        assert a + b >= c - (tol3 if i == 3 else 0.0)

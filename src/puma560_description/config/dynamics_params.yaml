@@ -1,35 +1,34 @@
 # =====================================================================
 # PUMA560 質量、質心、慣性（以本專案的 Craig 修正式 DH 座標系 {i} 表示）
+# 這是整個專案「唯一」的一份慣性參數。
 #
-# ⚠ 狀態：草稿，尚未對照論文原文，不可用於正式結果。
-#   數值目前取自「依論文撰寫的程式」，不是直接讀自論文，因此表格編號仍為 TODO。
-#   核對後把 status 改成 confirmed。
+# 出處：Armstrong, Khatib, Burdick, "The Explicit Dynamic Model and Inertial
+#       Parameters of the PUMA 560 Arm," ICRA 1986, pp. 510–518.
+#       DOI 10.1109/ROBOT.1986.1087644
+#   m       ：Table 4（p. 513）
+#   Pc      ：Table 5（p. 514），已轉換到本專案座標系
+#   I_diag  ：Table 6（p. 514）
+#   馬達慣性：Table A3（p. 516）；Table 6 相同，但軸 3 只印到 0.83
+#   最大力矩：Table 7（p. 514）
 #
-# 出處代號
-#   AKB86 ：Armstrong, Khatib, Burdick, ICRA 1986（原始論文，TODO：核對與補表格編號）
-#   RTB-M ：Robotics Toolbox for MATLAB，models/mdl_puma560akb.m（修正式 DH，標明引用 AKB86）
-#   RTB-P ：Robotics Toolbox for Python，models/DH/Puma560.py（標準 DH，用來交叉比對）
-#
-# 座標系轉換與數值差異見 docs/dynamics/02_parameters.md
-# 單位：kg、m、kg·m²
+# 座標系轉換與量測誤差見 docs/dynamics/02_parameters.md
+# 單位：kg、m、kg·m²、N·m
 # =====================================================================
-status: draft
+status: confirmed      # 2026-12-25 對照論文原文
 
 # Pc     = ⁱP_Ci，質心在 {i} 中的位置
-# I_diag = [Ixx, Iyy, Izz]，對質心，座標軸平行 {i}；慣性積在來源中皆為 0
+# I_diag = [Ixx, Iyy, Izz]，對質心，座標軸平行 {i}；論文只量測對角項，慣性積以 0 計
 links:
-  - i: 1
-    m: null            # 未提供（AKB86 沒有量測；RTB 填 0）
-    Pc: null           # 未提供
-    I_diag: [null, null, 0.35]   # Izz 是對 Z1 軸（不是對質心）；RTB-M
-  - {i: 2, m: 17.4, Pc: [0.068, 0.006, 0.2275], I_diag: [0.130, 0.524, 0.539]}      # RTB-M；z = −0.016 + 0.2435
-  - {i: 3, m: 4.80, Pc: [0.0, 0.070, 0.014],    I_diag: [0.066, 0.0125, 0.066]}     # RTB-M；繞 Z3 轉 180°。Izz 有爭議：RTB-P 為 0.086
-  - {i: 4, m: 0.82, Pc: [0.0, 0.0, -0.019],     I_diag: [1.8e-3, 1.8e-3, 1.3e-3]}   # RTB-M。質心 z 有爭議：RTB-P 換算後為 +0.019
-  - {i: 5, m: 0.34, Pc: [0.0, 0.0, 0.0],        I_diag: [0.30e-3, 0.30e-3, 0.40e-3]}  # RTB-M
-  - {i: 6, m: 0.09, Pc: [0.0, 0.0, 0.032],      I_diag: [0.15e-3, 0.15e-3, 0.04e-3]}  # RTB-M
+  # link 1 沒有拆下來量測：m、Pc、Ixx、Iyy 未提供。它只繞 Z1 轉，動力學只用到 Izz（此值已含 m1·ry1²）
+  - {i: 1, m: null, Pc: null, I_diag: [null, null, 0.35]}
+  - {i: 2, m: 17.40, Pc: [0.068, 0.006, 0.2275], I_diag: [0.130, 0.524, 0.539]}       # z = −0.016 + d2(0.2435)
+  - {i: 3, m: 4.80,  Pc: [0.0, 0.070, 0.014],    I_diag: [0.066, 0.0125, 0.086]}      # 論文 y = −0.070，{3} 差繞 Z3 180°
+  - {i: 4, m: 0.82,  Pc: [0.0, 0.0, -0.019],     I_diag: [1.80e-3, 1.80e-3, 1.30e-3]}
+  - {i: 5, m: 0.34,  Pc: [0.0, 0.0, 0.0],        I_diag: [0.30e-3, 0.30e-3, 0.40e-3]}
+  - {i: 6, m: 0.09,  Pc: [0.0, 0.0, 0.032],      I_diag: [0.15e-3, 0.15e-3, 0.04e-3]}
 
-# 馬達等效慣性 = Jm · G²（只加在 M 的對角線，由 include_motor_inertia 開關）
-# Jm 有爭議：RTB-P 的前三軸為 200e-6、後三軸為 33e-6
 motors:
-  Jm: [291.0e-6, 409.0e-6, 299.0e-6, 35.0e-6, 35.0e-6, 35.0e-6]     # RTB-M
-  gear_ratio: [-62.6111, 107.815, -53.7063, 76.0364, 71.923, 76.686]  # RTB-M、RTB-P 相同
+  # 馬達與傳動的等效慣性（已乘減速比平方），只加在 M 的對角線，由 include_motor_inertia 開關
+  effective_inertia: [1.14, 4.71, 0.827, 0.200, 0.179, 0.193]
+  # 各關節最大力矩，只用來對照模擬結果，不限制模擬
+  max_torque: [97.6, 186.4, 89.4, 24.2, 20.1, 21.3]
