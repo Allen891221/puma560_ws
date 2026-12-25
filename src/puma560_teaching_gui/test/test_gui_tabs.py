@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """階段 7：GUI 分頁（離屏執行，不需要 Gazebo）。沒有 source ROS 時略過。"""
 import os
+import re
 import sys
 
 import numpy as np
@@ -10,10 +11,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, os.path.dirname(__file__))
 pytest.importorskip('rclpy')
 pytest.importorskip('PyQt5')
-from gui_harness import make_window  # noqa: E402
+from gui_harness import make_window, wait_until  # noqa: E402
 from puma560_teaching_gui.dynamics.jacobian import (  # noqa: E402
     jacobian, near_singularities, static_torque)
 from puma560_teaching_gui.dynamics.model import PumaDynamics  # noqa: E402
+from puma560_teaching_gui.dynamics_tabs import MAX_JOINT_SPEED  # noqa: E402
 
 EX = [60, -30, 30, 40, 45, -20]
 
@@ -155,3 +157,32 @@ def test_ik_table_text_not_truncated(gui, win):
            if fm.horizontalAdvance(t.item(r, c).text()) + margin >= t.columnWidth(c)]
     win.hide()
     assert not bad
+
+
+# ---- 7C ----
+def test_speed_limit_matches_urdf():
+    p = os.path.join(os.path.dirname(__file__), '..', '..', 'puma560_description', 'urdf',
+                     'puma560.urdf.xacro')
+    with open(p, encoding='utf-8') as f:
+        assert set(re.findall(r'velocity="([\d.]+)"', f.read())) == {'%.1f' % MAX_JOINT_SPEED}
+
+
+def test_too_fast_is_refused_and_compute_can_stop(gui, win):
+    app, tab = gui[0], win.ctrl_tab
+    assert tab.goal_combo.findText('IK 解 1') < 0      # reset 後不留舊的 IK 終點
+    win.set_q([-90, 0, 0, 0, 0, 0])
+    k = tab.goal_combo.findText('階段 5 的軌跡終點')
+    tab.goal_combo.setCurrentIndex(k)
+    tab.time_spin.setValue(0.5)
+    tab.compute()
+    wait_until(app, lambda: not tab.computing, 60)
+    assert '拒絕播放' in tab.msg_lab.text()
+    n = len(win.node.sent)
+    tab.play()
+    assert not tab.playing and len(win.node.sent) == n
+    tab.time_spin.setValue(10.0)
+    tab.compute()
+    wait_until(app, lambda: tab.bar.value() >= 1, 20)
+    tab.stop()
+    wait_until(app, lambda: not tab.computing, 5)
+    assert tab.result is None and tab.calc_btn.isEnabled()

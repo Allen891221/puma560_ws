@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """GUI 測試用：離屏建立教學視窗，以假節點取代 ROS（只記錄發布的命令）。"""
 import os
+import time
 from types import SimpleNamespace
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -36,3 +37,16 @@ def make_window(limits='default'):
     w = gui_node.TeachingWindow(node)
     w.spin_timer.stop()       # 沒有真的 ROS 節點可以 spin
     return app, w, node
+
+
+def wait_until(app, cond, timeout):
+    """跑 Qt 事件迴圈直到 cond() 成立，回傳期間事件迴圈最長的停頓（秒）。"""
+    t0 = last = time.monotonic()
+    worst = 0.0
+    while not cond():
+        app.processEvents()
+        now = time.monotonic()
+        worst, last = max(worst, now - last), now
+        assert now - t0 < timeout, '逾時'
+        time.sleep(0.002)
+    return worst

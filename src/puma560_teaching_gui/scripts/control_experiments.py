@@ -9,10 +9,9 @@ for _v in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'MKL_NUM_THREADS'):
 
 from common import (AQUA, BLUE, INK, ORANGE, RESULTS, WIDTH, load_yaml, np, plt, save_csv,  # noqa: E402
                     save_figure)
-from puma560_teaching_gui.dynamics.controllers import KINDS, NAMES, Controller, pd_gains  # noqa: E402
+from puma560_teaching_gui.dynamics.controllers import KINDS, NAMES  # noqa: E402
 from puma560_teaching_gui.dynamics.model import PumaDynamics  # noqa: E402
-from puma560_teaching_gui.dynamics.simulate import simulate_tracking  # noqa: E402
-from puma560_teaching_gui.dynamics.trajectory import QuinticTrajectory  # noqa: E402
+from puma560_teaching_gui.dynamics.simulate import run_case  # noqa: E402
 
 CFG = load_yaml('simulation_params.yaml')
 STYLE = {'P0': (BLUE, '-', 'o'), 'P1': (ORANGE, '--', 's'), 'P2': (AQUA, '-.', '^'),
@@ -22,13 +21,9 @@ STYLE = {'P0': (BLUE, '-', 'o'), 'P1': (ORANGE, '--', 's'), 'P2': (AQUA, '-.', '
 def run(job):
     """job = (控制器, 軌跡時間, 模型倍率, 負載 kg, 控制週期倍率, substeps)"""
     kind, T, scale, payload, period_factor, substeps = job
-    tr, ct, ex = CFG['trajectory'], CFG['control'], CFG['experiments']
-    nominal = PumaDynamics(include_motor_inertia=True)
-    traj = QuinticTrajectory(np.radians(tr['start_deg']), np.radians(tr['end_deg']), T)
-    ctrl = Controller(kind, nominal.scaled(scale),
-                      *pd_gains(nominal, traj.q0, ct['Kp'], ct['Kv']), ct['Kp'], ct['Kv'])
-    return simulate_tracking(nominal.with_payload(payload, ex['payload_position']), ctrl, traj,
-                             ct['period'] * period_factor, substeps, ct['hold'], ct['steady_window'])
+    tr = CFG['trajectory']
+    return run_case(CFG, kind, np.radians(tr['start_deg']), np.radians(tr['end_deg']), T, scale,
+                    payload, period_factor, substeps)[0]
 
 
 def all_jobs(durations, scales, payloads, base):
