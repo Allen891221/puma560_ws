@@ -1,0 +1,44 @@
+// 系統流程圖原始檔。重新產生：
+//   dot -Tpng -Gdpi=300 docs/dynamics/system_flow.dot -o docs/dynamics/system_flow.png
+// 實線＋灰藍底＝已完成；虛線＋白底＝本次新增（黑白列印仍可分辨）
+digraph puma560 {
+  graph [rankdir=TB, nodesep=0.35, ranksep=0.38, fontname="Noto Sans CJK TC", fontsize=12, margin=0.05];
+  node  [shape=box, fontname="Noto Sans CJK TC", fontsize=11, margin="0.14,0.08", penwidth=1.4];
+  edge  [fontname="Noto Sans CJK TC", fontsize=9.5, arrowsize=0.7];
+
+  // ---- 已完成 ----
+  node [style="filled,solid", fillcolor="#dfe7f1", color="#1f3a5f"];
+  dh   [label="DH 參數\ndh_params.yaml（Craig 修正式 DH）"];
+  kin  [label=<運動學<BR/>FK：<SUP>0</SUP><SUB>6</SUB>T　IK：8 組解>];
+  gz   [label="Gazebo 手臂\n（位置控制，重力關閉）"];
+
+  // ---- 本次新增 ----
+  node [style="filled,dashed", fillcolor="#ffffff", color="#b04a00"];
+  par  [label="慣性參數\ndynamics_params.yaml（質量、質心、慣性）"];
+  jac  [label=<Jacobian<BR/>奇異點檢查、靜力 τ = J<SUP>T</SUP>F>];
+  traj [label="軌跡規劃\n五次多項式"];
+  dyn  [label="動力學（Newton–Euler）\n力矩 τ = 慣性項 M ＋ 速度項 V ＋ 重力項 G"];
+  ctl  [label="控制模擬\nPD、PD＋重力補償、計算力矩控制"];
+  exp  [label="參數誤差與未知負載實驗\n力矩、軌跡追蹤誤差"];
+
+  dh -> kin;
+  kin -> jac  [label="  連桿轉換", style=dashed];
+  kin -> dyn  [label="  連桿轉換", style=dashed];
+  kin -> gz   [label="  關節角命令"];
+  jac -> traj [label="  選定 IK 解", style=dashed];
+  traj -> dyn [label="  角度、角速度、角加速度", style=dashed];
+  par -> dyn  [style=dashed];
+  dyn -> ctl  [style=dashed];
+  ctl -> exp  [style=dashed];
+  ctl -> gz   [label="  播放模擬算出的位置", style=dashed];
+
+  subgraph cluster_legend {
+    label="圖例"; style=solid; color="#888888"; margin=8;
+    l1 [label="已完成", style="filled,solid", fillcolor="#dfe7f1", color="#1f3a5f"];
+    l2 [label="本次新增", style="filled,dashed", fillcolor="#ffffff", color="#b04a00"];
+  }
+  // 隱形連線：把圖例放到右側空白處，避免圖變寬
+  par -> l1 [style=invis, minlen=2];
+  l1 -> l2 [style=invis];
+  { rank=same; dh; par; }
+}
