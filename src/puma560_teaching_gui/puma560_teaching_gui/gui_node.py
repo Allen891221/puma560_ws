@@ -18,6 +18,7 @@ import math
 import os
 import re
 import sys
+import time
 from collections import deque
 
 import numpy as np
@@ -104,6 +105,7 @@ class TeachingNode(Node):
         self.pub = self.create_publisher(Float64MultiArray, topic, 10)
         self.js_hist = deque(maxlen=50)   # (stamp, q[6])，依名稱對應後的關節角
         self.create_subscription(JointState, '/joint_states', self._on_js, 20)
+        self.synced = None                # 最近一次時間戳相同的 (ns, q, T)
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
 
@@ -129,7 +131,21 @@ class TeachingNode(Node):
 
     def lookup_synced(self):
         """找一筆 joint_states，並查詢「同一時間戳」的 TF，
-        用來檢查 URDF 模型本身是否等於 DH（手臂移動中也成立）。"""
+        用來檢查 URDF 模型本身是否等於 DH（手臂移動中也成立）。
+
+        /joint_states 每 5 ms 一筆，TF 約 50 ms 才一筆；時間戳落在兩筆 TF 之間時，
+        tf2 會用直線內插，移動中會多出約 0.05 mm 的誤差。所以優先使用「剛好有 TF 樣本」
+        的時間戳；這一輪沒配到就沿用 1 秒內最近一次配到的結果。"""
+        try:
+            t_tf = self.tf_buffer.get_latest_common_time('link_0', 'link_6')
+            for stamp, q in reversed(self.js_hist):
+                if stamp.nanoseconds == t_tf.nanoseconds:
+                    self.synced = (t_tf.nanoseconds, q, self.lookup_06(stamp))
+                    break
+            if self.synced and 0 <= t_tf.nanoseconds - self.synced[0] <= 1e9:
+                return self.synced[1:]
+        except Exception:
+            pass
         for stamp, q in reversed(self.js_hist):
             try:
                 return q, self.lookup_06(stamp)
@@ -217,13 +233,22 @@ class TeachingWindow(QtWidgets.QWidget):
 
         # ROS spin 與驗證更新
         self.spin_timer = QtCore.QTimer(self)
-        self.spin_timer.timeout.connect(lambda: rclpy.spin_once(self.node, timeout_sec=0))
+        self.spin_timer.timeout.connect(self._spin_ros)
         self.spin_timer.start(10)
         self.verify_timer = QtCore.QTimer(self)
         self.verify_timer.timeout.connect(self.update_verify)
         self.verify_timer.start(200)
 
     # ----------------------------------------------------------------
+    def _spin_ros(self):
+        """每 10 ms 處理累積的 ROS 訊息。spin_once 一次只處理一則，而 /joint_states 有 200 Hz，
+        再加上 /tf、/clock，所以一次多處理幾則才不會漏接；最多花 3 ms，不影響畫面。"""
+        end = time.monotonic() + 0.003
+        for _ in range(12):
+            rclpy.spin_once(self.node, timeout_sec=0)
+            if time.monotonic() > end:
+                break
+
     def _load_limits(self):
         name = self.node.get_parameter('joint_limits').value
         try:

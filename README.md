@@ -47,7 +47,7 @@ sudo apt install \
   ros-humble-ros2-control ros-humble-ros2-controllers \
   ros-humble-xacro ros-humble-robot-state-publisher \
   ros-humble-joint-state-publisher-gui \
-  python3-numpy python3-scipy python3-pyqt5 python3-yaml python3-pytest
+  python3-numpy python3-scipy python3-matplotlib python3-pyqt5 python3-yaml python3-pytest
 ```
 
 > **ros2_control 外掛名稱（已查證）**：Humble + Fortress 使用 `ros-humble-gz-ros2-control`（0.7.x）。
@@ -115,6 +115,8 @@ colcon test && colcon test-result --verbose
 
 - `test_kinematics.py`：指示中的全零姿態、練習題姿態、(90,0,−90,0,0,0)，以及 100 組隨機姿態的 RᵀR = I、det R = +1
 - `test_ik.py`：第 5 節第 5 項，1000 組隨機姿態 × 8 組解代回 FK（誤差 < 1e-6），且原本的角度一定在 8 組解之中；另外測試手腕翻轉關係、奇異姿態、無解與關節範圍
+- `test_jacobian.py`、`test_rne_2link.py`、`test_dynamics_params.py`、`test_dynamics.py`、`test_trajectory.py`、`test_control.py`：Jacobian、Newton–Euler、慣性參數、六軸動力學、軌跡與控制器
+- `test_gui_tabs.py`、`test_gui_playback.py`：離屏操作 GUI，不需要 Gazebo
 - `test_urdf_matches_dh.py`：把 xacro 展開成 URDF，**只依 URDF 規則**（origin → rpy → 繞 axis 轉）連乘 joint，在 202 組姿態下逐一比對 {1}～{6} 都等於 DH 公式
 
 > `-p no:anyio`：若 `~/.local` 裡裝了新版 `anyio`，它的 pytest 外掛和系統 pytest 6.2 不相容，會讓 pytest 無法啟動。
@@ -139,9 +141,42 @@ colcon test && colcon test-result --verbose
 
 1. **① TF vs DH(拉桿角度)**：用 tf2 查詢 Gazebo 手臂實際的 `link_0 → link_6`，和 GUI 用 DH 公式算出的 ⁰₆T 比較，並顯示最大位置誤差（mm）。誤差小於 0.01 mm 時顯示綠色「一致」，否則顯示紅色。
    **手臂移動途中會暫時變紅**，這是正常的（Gazebo 還沒追上命令），到位後（約 0.3 秒）應該恢復綠色。
-2. **② TF vs DH(實際關節角)**：拿 `/joint_states` 回報的實際角度代入 DH 公式，和**同一時間戳**的 TF 比較。這一行檢查的是「URDF 座標系本身是否等於 DH」，所以即使手臂正在移動也應該保持綠色。
+2. **② TF vs DH(實際關節角)**：拿 `/joint_states` 回報的實際角度代入 DH 公式，和**同一時間戳**的 TF 比較（只用剛好有 TF 樣本的時間戳，不用內插值）。這一行檢查的是「URDF 座標系本身是否等於 DH」，所以即使手臂正在移動也應該保持綠色。
 
 實測結果：到位後兩行的位置誤差都是 0.000000 mm，旋轉誤差約 1e-15。
+
+---
+
+### 動力學分頁
+
+| 分頁 | 說明 |
+|---|---|
+| **Jacobian 與靜力** | 目前姿態的 ⁰J（6×6）與 det(⁰J)；接近手腕、手肘或肩部奇異時提示失去哪種運動；輸入末端受力 F，顯示 τ = ⁰Jᵀ·F（F 以 {0} 表示、作用於 {6} 原點） |
+| **動力學** | 目前姿態的 M(Θ)、G(Θ)；可設定末端負載，比較各軸靜態力矩的變化 |
+| **軌跡與控制** | 從目前姿態走到某一組 IK 解或預設姿態，模擬 P0～P3 控制器，再到 Gazebo 播放 |
+
+IK 分頁的 8 組解表格多了 **G2、G3** 兩欄：該組解靜止時，關節 2、3 支撐自重所需的力矩（N·m）。
+
+| Jacobian 與靜力 | 動力學 |
+|---|---|
+| ![Jacobian 與靜力分頁](docs/images/gui_jacobian.png) | ![動力學分頁](docs/images/gui_dynamics.png) |
+
+**完整流程**：IK 分頁輸入 ⁰₆T 並反解 →「軌跡與控制」分頁選終點、時間、控制器、模型誤差與負載 →「計算」（2 秒軌跡約需十幾秒，可按「停止」取消）→「播放」。
+
+![整合畫面](results/fig7_integration.png)
+
+- **Gazebo 只重現 Python 模擬算出的關節位置，不是由 Gazebo 自己計算力矩。**
+- 播放時會鎖住拉桿、預設姿態與 IK 分頁；結束或按「停止」後，拉桿同步到最後姿態。重播時會先回到起點。
+- 軌跡中任一關節超過 3 rad/s（URDF 上限）或超出關節範圍時，會拒絕播放。
+- 四種控制器：P0 = PD、P1 = PD＋重力前饋、P2 = PD＋完整前饋、P3 = 計算力矩控制。增益與其他設定在 `config/simulation_params.yaml`。
+- 參數出處與推導見 [`docs/dynamics/`](docs/dynamics/)，實驗圖表見 [`results/`](results/)。
+
+重新產生全部數據圖，或執行整合驗收：
+
+```bash
+python3 src/puma560_teaching_gui/scripts/make_all_figures.py
+tools/integration_check/run.sh
+```
 
 ---
 
@@ -265,6 +300,8 @@ u   = c1·px + s1·py
 ├── puma560_description/        # ament_cmake
 │   ├── config/dh_params.yaml       ← 唯一的 DH 參數
 │   ├── config/joint_limits.yaml
+│   ├── config/dynamics_params.yaml     ← 唯一的質量、質心、慣性，附出處
+│   ├── config/simulation_params.yaml   ← 軌跡、增益與實驗設定（自訂）
 │   ├── urdf/puma560.urdf.xacro     ← DH 巨集自動產生 joint
 │   ├── scripts/generate_meshes.py  ← build 時產生上臂、前臂 mesh
 │   ├── launch/display.launch.py    ← RViz2 + joint_state_publisher_gui
@@ -277,10 +314,15 @@ u   = c1·px + s1·py
 └── puma560_teaching_gui/       # ament_python
     ├── puma560_teaching_gui/puma560_kinematics.py   ← 純 Python（不依賴 ROS），FK + IK
     ├── puma560_teaching_gui/gui_node.py
-    └── test/test_kinematics.py、test/test_ik.py
+    ├── puma560_teaching_gui/dynamics_tabs.py        ← 三個動力學分頁
+    ├── puma560_teaching_gui/dynamics/               ← 純 Python：Jacobian、動力學、軌跡、控制、模擬
+    ├── scripts/                                     ← 產生圖表與 CSV
+    └── test/
 
 ~/puma560_ws/
-├── docs/                       # 示範影片、README 截圖
+├── docs/                       # 示範影片、README 截圖、動力學筆記
+├── results/                    # 實驗圖、CSV、驗收紀錄
+├── tools/integration_check/    # 在 Gazebo 走完整流程的自動驗收
 └── tools/record_demo/          # 錄製示範影片的工具（見該目錄的 README）
 ```
 
