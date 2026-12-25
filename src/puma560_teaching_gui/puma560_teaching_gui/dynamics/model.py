@@ -62,8 +62,11 @@ class PumaDynamics:
         self.max_torque = np.array(data['motors']['max_torque'], dtype=float)
 
     # ---- 衍生模型 ----------------------------------------------------
-    def scaled(self, factor: float, scale_motor: bool = True) -> 'PumaDynamics':
-        """質量與慣性同乘 factor（質心不變），用來模擬控制器內不準的模型。"""
+    def scaled(self, factor: float, scale_motor: bool = False) -> 'PumaDynamics':
+        """質量與連桿慣性同乘 factor（質心不變），用來模擬控制器內不準的模型。
+
+        馬達慣性預設不變：它由另外的方法量測，與連桿的質量、慣性是不同來源的誤差。
+        """
         new = copy.deepcopy(self)
         new.m = self.m * factor
         new.Ic = [Ic * factor for Ic in self.Ic]
