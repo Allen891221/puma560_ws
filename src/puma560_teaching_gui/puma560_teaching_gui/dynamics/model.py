@@ -79,6 +79,20 @@ class PumaDynamics:
             new.motor_inertia = self.motor_inertia * factor
         return new
 
+    def perturbed(self, mass: float = 1.0, com: float = 1.0, inertia: float = 1.0,
+                  motor: float = 1.0) -> 'PumaDynamics':
+        """四類參數各自乘上倍率，其餘保持原值，用來比較哪一類參數的誤差影響最大。
+
+        mass：質量，「對質心」的慣性張量不跟著變；com：質心位置 ⁱP_Ci（以 {i} 原點為基準等比例縮放）；
+        inertia：對質心的連桿慣性；motor：馬達等效慣性。
+        """
+        new = copy.deepcopy(self)
+        new.m = self.m * mass
+        new.Pc = [P * com for P in self.Pc]
+        new.Ic = [Ic * inertia for Ic in self.Ic]
+        new.motor_inertia = self.motor_inertia * motor
+        return new
+
     def with_payload(self, mass: float, position: Sequence[float]) -> 'PumaDynamics':
         """在 link 6 上固定一個點質量；position 以 {6} 表示（m）。
 
