@@ -22,7 +22,10 @@ from puma560_teaching_gui.dynamics.controllers import pd_gains
 from puma560_teaching_gui.dynamics.model import PumaDynamics
 
 SEED, N_SETS = 20261227, 100
-CATS = {'all': '全部', 'mass': '質量', 'com': '質心', 'inertia': '連桿慣性', 'motor': '馬達慣性'}
+# all、mass：link 4～6 的質量總和限制在手腕量測誤差內；*_free：各連桿質量獨立抽樣，作為對照
+CATS = {'all': '全部', 'mass': '質量', 'com': '質心', 'inertia': '連桿慣性', 'motor': '馬達慣性',
+        'all_free': '全部（獨立抽樣）', 'mass_free': '質量（獨立抽樣）'}
+SINGLE = ('mass', 'com', 'inertia', 'motor')
 LEVELS = (-20, -10, 0, 10, 20)
 KINDS = ('P0', 'P1', 'P2')
 CSV_U, CSV_F = 'table4_uncertainty.csv', 'table6_friction.csv'
@@ -42,14 +45,30 @@ def tolerances():
             'motor': np.array(d['motor_tolerance'], dtype=float)}
 
 
+def wrist_masses():
+    """(N_SETS, 3)：link 4～6 的質量誤差。在各自 ±標示誤差內均勻抽樣，只留下總和符合手腕量測值者（拒絕抽樣）。"""
+    w, base, t = load_yaml('dynamics_params.yaml')['wrist_mass'], PumaDynamics().m[3:], tolerances()['mass'][3:]
+    rng, out = np.random.default_rng(SEED + 1), []
+    while len(out) < N_SETS:
+        d = rng.uniform(-1, 1, 3) * t
+        if abs((base + d).sum() - w['value']) <= w['tolerance']:
+            out.append(d)
+    return np.array(out)
+
+
 def sample_models(cat):
     """N_SETS 組控制器模型。各參數獨立、在 ±標示誤差內均勻分布（自訂假設）；cat 以外的類別保持原值。
 
-    每次都抽全部的亂數，所以「只改一類」和「全部一起改」用的是同一組抽樣。
+    每次都抽全部的亂數，所以「只改一類」和「全部一起改」用的是同一組抽樣；
+    有無手腕總質量限制只差在 link 4～6 的質量。
     """
+    wrist, free = wrist_masses(), cat.endswith('_free')
+    cat = cat.replace('_free', '')
     rng, tol, base, out = np.random.default_rng(SEED), tolerances(), PumaDynamics(), []
-    for _ in range(N_SETS):
+    for n in range(N_SETS):
         d = {k: rng.uniform(-1, 1, t.shape) * t for k, t in tol.items()}
+        if not free:
+            d['mass'][3:] = wrist[n]
         x, use = copy.deepcopy(base), lambda k: d[k] if cat in ('all', k) else 0.0 * d[k]
         x.m = base.m + use('mass')
         x.Pc = list(np.array(base.Pc) + use('com'))
@@ -70,7 +89,8 @@ def run(job):
     return np.vstack([r[k] for k in KEYS] + [r['tau_max']]).T
 
 
-def run_all():
+def run_all(only=None):
+    """only：只重算抽樣實驗的這幾類，其餘沿用既有 CSV。"""
     from puma560_teaching_gui.self_collision import SelfCollision
     trajs, _ = rx.make_trajectories(rx.N_TRAJ, SelfCollision.from_package())
     Q0, QF = (np.array([t[i] for t in trajs]).T for i in (0, 1))
@@ -84,12 +104,12 @@ def run_all():
             idx = [p[2] for p in part]
             jobs.append((kind, [p[1] for p in part], Q0[:, idx], QF[:, idx], friction, half))
             labels.append([p[0] for p in part])
-    for cat in CATS:
+    for cat in only or CATS:
         for kind in ('P1', 'P2'):
             if kind == 'P1' and cat in ('inertia', 'motor'):
                 continue                              # P1 只用 Ĝ，不受這兩類影響
             add(kind, [('U', kind, cat, s + 1) for s in range(N_SETS)], sample_models(cat))
-    for friction in (False, True):
+    for friction in () if only else (False, True):
         for kind in KINDS:
             levels = LEVELS if kind != 'P0' else (0,)
             add(kind, [('F', kind, int(friction), e, 1) for e in levels],
@@ -102,10 +122,15 @@ def run_all():
             for lab, v in zip(labels[i], res):
                 rows[lab[0]].append(list(lab[1:-1]) + [lab[-1] + 1] + [float(x) for x in v])
     print('%d 組模擬，%.0f 秒' % (sum(map(len, labels)), time.time() - t0))
+    if only:
+        with open(os.path.join(RESULTS, CSV_U), encoding='utf-8-sig') as f:
+            rows['U'] += [r[:2] + [int(r[2]), int(r[3])] + r[4:] for r in list(csv.reader(f))[1:] if r[1] not in only]
     key = lambda r: tuple(map(str, r[:2])) + tuple(r[2:5])      # noqa: E731
     save_csv(CSV_U, ['控制器', '有誤差的參數', '抽樣編號', '軌跡編號'] + NAMES,
              sorted(rows['U'], key=lambda r: (r[0], r[1], r[2], r[3])))
-    save_csv(CSV_F, ['控制器', '有摩擦', '模型誤差 (%)', '控制週期倍率', '軌跡編號'] + NAMES, sorted(rows['F'], key=key))
+    if not only:
+        save_csv(CSV_F, ['控制器', '有摩擦', '模型誤差 (%)', '控制週期倍率', '軌跡編號'] + NAMES,
+                 sorted(rows['F'], key=key))
     tol, base = tolerances(), nominal
     names, values = [], []
     for j in range(6):
@@ -170,17 +195,20 @@ def main():
               '被控手臂使用論文標稱值；腕心指 {6} 原點，不受關節 4～6 的誤差影響']
 
     # ================= 圖 12 =================
-    fig, axes = plt.subplots(1, 2, figsize=(WIDTH, 3.4), sharey=True)
-    items = [('P1', 'all'), ('P2', 'all'), ('P2', 'mass'), ('P2', 'com'), ('P2', 'motor'), ('P2', 'inertia')]
+    fig, axes = plt.subplots(1, 2, figsize=(WIDTH, 4.0), sharey=True)
+    items = [('P1', 'all'), ('P2', 'all'), ('P2', 'mass'), ('P2', 'com'), ('P2', 'motor'), ('P2', 'inertia'),
+             ('P2', 'all_free'), ('P2', 'mass_free')]
     for ax, key, title in zip(axes, ('tip_rms', 'tip_steady'), ('運動中 RMS', '穩態')):
         for i, (k, c) in enumerate(items):
-            col = rx.STYLE[k][0]
+            col = rx.STYLE[k][0] if not c.endswith('_free') else '#8a8a8a'     # 灰色為對照
             ax.boxplot([u(key, k, c)], positions=[i], widths=0.6, whis=(5, 95), vert=False, patch_artist=True,
                        showfliers=False, manage_ticks=False, medianprops=dict(color='#191919', lw=1.2),
                        whiskerprops=dict(color=col), capprops=dict(color=col),
                        boxprops=dict(facecolor=col, edgecolor=col, alpha=0.75, hatch='///' if k == 'P1' else ''))
             ax.plot(u(key, k, c).max(), i, marker='x', color=col, ms=4, clip_on=False)
-        ax.set_yticks(range(len(items)), ['P1 全部', 'P2 全部'] + ['P2 只有%s' % CATS[c] for _, c in items[2:]])
+        ax.set_yticks(range(len(items)), ['P1 全部', 'P2 全部'] + ['P2 只有%s' % CATS[c] for _, c in items[2:6]] +
+                      ['對照：P2 全部', '對照：P2 只有質量'])
+        ax.axhline(5.5, color='#bbbbbb', lw=0.8, ls='--')
         ax.set_xlabel('腕心誤差 (mm)')
         ax.set_title(title, loc='left')
         ax.set_xlim(left=0)
@@ -189,21 +217,27 @@ def main():
     a, b = u('tip_rms', 'P1', 'all'), u('tip_rms', 'P2', 'all')
     per_set = (b < a).reshape(N_SETS, -1).sum(axis=1)
     facts = []
-    for k, c in [('P1', 'all'), ('P2', 'all')] + [(k, c) for c in list(CATS)[1:] for k in ('P1', 'P2')]:
+    for k, c in [(k, c) for c in CATS for k in ('P1', 'P2')]:
         r, s = q5(u('tip_rms', k, c)), q5(u('tip_steady', k, c))
         facts.append('%s、%s有誤差：運動 RMS 中位數 %.3g［%.3g～%.3g］、第 95 百分位 %.3g、最差 %.3g mm；'
                      '穩態中位數 %.3g、第 95 百分位 %.3g、最差 %.3g mm'
                      % (k, CATS[c] + ('參數' if c == 'all' else ''), r[1], r[0], r[2], r[3], r[4], s[1], s[3], s[4]))
+    fa, fb = u('tip_rms', 'P1', 'all_free'), u('tip_rms', 'P2', 'all_free')
+    facts.append('對照（獨立抽樣、全部參數有誤差）：P2 的運動 RMS 小於 P1：%d/%d 組' % ((fb < fa).sum(), len(fa)))
     facts.append('全部參數有誤差時，P2 的運動 RMS 小於 P1：%d/%d 組；%d 組抽樣中，每組在 %d 條軌跡中勝出 %d～%d 條'
                  % ((b < a).sum(), len(a), N_SETS, rx.N_TRAJ, per_set.min(), per_set.max()))
     for key, name in (('tip_rms', '腕心運動 RMS'), ('joint_rms', '六軸合計運動 RMS'), ('tip_steady', '腕心穩態')):
         unit = 'mm' if key.startswith('tip') else '°'
-        rank = sorted(list(CATS)[1:], key=lambda c: -np.median(u(key, 'P2', c)))
-        facts.append('P2 的影響排名（%s中位數）：' % name + ' > '.join(
-            '%s %.3g %s' % (CATS[c], np.median(u(key, 'P2', c)), unit) for c in rank))
+        for mass in ('mass', 'mass_free'):
+            rank = sorted((mass,) + SINGLE[1:], key=lambda c: -np.median(u(key, 'P2', c)))
+            facts.append('P2 的影響排名（%s中位數%s）：' % (name, '' if mass == 'mass' else '，對照') + ' > '.join(
+                '%s %.3g %s' % (CATS[c], np.median(u(key, 'P2', c)), unit) for c in rank))
     save_figure(fig, 'fig12_parameter_uncertainty', '圖 12：參數誤差取自文獻標示值時的腕心誤差', common + [
         '控制器模型的參數由 Armstrong 1986 標示的誤差抽樣，共 %d 組（亂數種子 %d），每組跑 %d 條軌跡' % (N_SETS, SEED, rx.N_TRAJ),
-        '**抽樣分布是本專案的自訂假設**：各參數互相獨立，在 ±標示誤差內均勻分布；論文沒有說明誤差的分布或相關性',
+        '**抽樣分布是本專案的自訂假設**：在 ±標示誤差內均勻分布，除手腕總質量外互相獨立；論文沒有說明誤差的分布或相關性',
+        'link 4～6 的質量總和限制在 1.24 ± 0.0224 kg（Table 4 Detached Wrist 的量測誤差 0.01 kg + 1%）。'
+        '原文印為 2.24，與同表 6.04 − 4.80 = 1.24 等資料不符，判斷為誤植',
+        '灰色對照：link 4～6 的質量各自在 ±25% 內獨立抽樣，不限制總和；其他參數的抽樣完全相同',
         '各參數的誤差見 `uncertainty_tolerances.csv`。link 1 的 Izz 論文沒有標示誤差，不抽樣；link 3 單獨的慣性'
         '沒有標示，採用含手腕量測值的誤差；link 4～6 質心原本為 0 的分量不抽樣',
         '「只有某類」時其餘參數為標稱值，且與「全部」使用同一組抽樣',

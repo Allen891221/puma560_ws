@@ -103,3 +103,17 @@ def test_friction_stop_error_of_p1_and_p2():
                                      1.0, 0.1, 2e-3, 0.05, fc=FC)['q_end'][:, 0]) * np.sign(d)) for k in ('P1', 'P2')}
     np.testing.assert_allclose(lag['P2'], FC / GAINS[0], rtol=0.05)
     assert (lag['P1'] < lag['P2']).all()
+
+
+def test_wrist_mass_is_constrained_only_in_main_sampling():
+    """主要抽樣的 link 4～6 總和在手腕量測誤差內；對照組只差在這三個質量。"""
+    import uncertainty_experiments as ex
+    w = load_config('dynamics_params.yaml')['wrist_mass']
+    main, free = ex.sample_models('all'), ex.sample_models('all_free')
+    total = np.array([[x.m[3:].sum() for x in group] for group in (main, free)])
+    assert (np.abs(total[0] - w['value']) <= w['tolerance']).all()
+    assert (np.abs(total[1] - w['value']) > w['tolerance']).any()
+    for a, b in zip(main, free):
+        np.testing.assert_array_equal(a.m[:3], b.m[:3])
+        np.testing.assert_array_equal(np.array(a.Pc), np.array(b.Pc))
+        np.testing.assert_array_equal(a.motor_inertia, b.motor_inertia)

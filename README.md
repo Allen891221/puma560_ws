@@ -200,7 +200,7 @@ python3 src/puma560_teaching_gui/scripts/robustness_experiments.py
 
 加上 `--plot-only` 可由既有的 CSV 直接重畫。檢查結果見 [`robustness_checks.md`](results/robustness_checks.md)。
 
-文獻誤差抽樣與庫倫摩擦（圖 12、13，沿用同樣 30 條軌跡，約 9 分鐘；同樣支援 `--plot-only`）：
+文獻誤差抽樣與庫倫摩擦（圖 12、13，沿用同樣 30 條軌跡，約 13 分鐘；同樣支援 `--plot-only`）：
 
 ```bash
 source install/setup.bash

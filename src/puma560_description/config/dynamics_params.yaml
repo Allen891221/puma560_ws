@@ -49,3 +49,7 @@ tolerance:
   - {i: 5, m: 0.085,  Pc: [0.0, 0.0, 0.0],         I_diag: [1.5e-4, 1.5e-4, 2.0e-4]}
   - {i: 6, m: 0.0225, Pc: [0.0, 0.0, 0.008],       I_diag: [7.5e-5, 7.5e-5, 2.0e-5]}
 motor_tolerance: [0.27, 0.54, 0.093, 0.016, 0.014, 0.016]
+# 手腕（link 4～6）總質量的量測值與誤差（0.01 kg + 1%），抽樣時限制 link 4～6 的質量總和。
+# Table 4 的 Detached Wrist 印為 2.24，與同表 6.04 − 4.80 = 1.24、link 4～6 總和 1.25 及 Table 5 的質心都不符，
+# 判斷為誤植，採用 1.24（推論值，理由見 docs/dynamics/02_parameters.md 第 9 節）
+wrist_mass: {value: 1.24, tolerance: 0.0224, printed: 2.24}

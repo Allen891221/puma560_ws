@@ -8,17 +8,18 @@
 
 > 慣性參數不準 10～20%，或有未知負載時，PUMA560 的關節力矩和軌跡追蹤誤差會差多少？
 
-以下第 1～7 項來自 Python 模擬，第 8 項來自 Gazebo，適用條件見第 12 節。
+以下第 1～8 項來自 Python 模擬，第 9 項來自 Gazebo，適用條件見第 12 節。
 「腕心」指 {6} 原點，不受關節 4～6 的誤差影響。
 
 1. **前饋補得越完整，誤差的中位數越小。** 30 條隨機軌跡在模型正確時，腕心運動 RMS 誤差中位數為 P0 30.1 mm、P1 9.4 mm、P2 0.017 mm。P2 剩下的 0.017 mm 主要來自 1 ms 的控制週期，不是模型誤差（見第 6 節）。
-2. **模型誤差 ±10% 時，P2 在 30 條軌跡中全部優於 P1。** 誤差 −20% 也是 30/30，+20% 時為 27/30。P1 在所有條件下都優於 P0。
-3. **四類參數中，質量的影響最大**，其次是質心、馬達慣性、連桿慣性（依 P2 運動誤差中位數排序）。
+2. **沒有摩擦、質量與連桿慣性同乘一個倍率時，模型誤差 ±10%，P2 在 30 條軌跡中全部優於 P1。** 誤差 −20% 也是 30/30，+20% 時為 27/30。P1 在所有條件下都優於 P0。加上摩擦後的結果見第 7 點。
+3. **沒有摩擦、四類參數各自都錯 20% 時，質量的影響最大**，其次是質心、馬達慣性、連桿慣性（依 P2 腕心運動誤差中位數排序）。改用文獻標示的誤差大小時，排名見第 6 點。
 4. **沒有摩擦時，靜止時只有重力項有影響。** P1 與 P2 的穩態誤差幾乎相同；只改慣性時，穩態誤差的變化小於 0.00001 mm。
 5. **未知負載 2 kg 時**，P1、P2 的腕心穩態誤差約 1.8 mm，**負載點則是 4.9 mm**，關節 5 偏 3.15°。
-6. **參數誤差取文獻標示值時，P2 仍全部優於 P1。** 100 組抽樣 × 30 條軌跡，腕心運動 RMS 中位數為 P1 9.38 mm、P2 1.23 mm，P2 勝出 3000/3000。抽樣分布是自訂假設。
+6. **參數誤差取文獻標示值時，P2 仍全部優於 P1。** 100 組抽樣 × 30 條軌跡，腕心運動 RMS 中位數為 P1 9.43 mm、P2 0.546 mm，P2 勝出 3000/3000。影響排名為**質心 > 馬達慣性 > 質量 > 連桿慣性**。抽樣分布是自訂假設，且 link 4～6 的質量總和限制在手腕的量測誤差內；不加限制時質量排第 1。
 7. **加上近似的庫倫摩擦後，P2 的優勢縮小。** 模型正確時，運動 RMS 中位數為 P1 14.8 mm、P2 10.4 mm（P2 勝 26/30）；**穩態反而是 P1 較小**（5.9 對 11.9 mm），原因見第 9 節。
-8. **Gazebo 靜態支撐與 Python 的 G(Θ) 一致。** 完整補償時，5 秒內 θ2、θ3 最大偏移 0.014°。
+8. **有摩擦時，±10% 的模型誤差對 P2 影響很小，誤差主要來自摩擦。** P2 運動 RMS 中位數由 0% 時的 10.4 mm 變為 10.5～11.0 mm；沒有摩擦時則是由 0.017 變為 2.8 mm。這是指中位數，個別軌跡的變化最大 29%。模型誤差 +20% 時影響較明顯（12.1 mm）。
+9. **Gazebo 靜態支撐與 Python 的 G(Θ) 一致。** 完整補償時，5 秒內 θ2、θ3 最大偏移 0.014°。
 
 控制器代號：
 
@@ -73,7 +74,7 @@ P0～P2 使用完全相同的 PD 增益，差別只在前饋。
 | M 與 Armstrong 1986 Table A4 公式 | 8.9e-16 | 1e-9 |
 | 自由擺動 1 秒的能量漂移（步長 2 ms，占最大動能） | 3.8e-12 | 0.1% |
 
-平面 2 連桿的 M、V、G 與解析解相差小於 1e-9。最近一次完整測試為 **112 項全數通過**。
+平面 2 連桿的 M、V、G 與解析解相差小於 1e-9。最近一次完整測試為 **113 項全數通過**。
 
 ## 4. 慣性參數
 
@@ -254,22 +255,37 @@ P2 在誤差 +20% 時的腕心誤差中位數：
 
 - 抽 100 組控制器模型，亂數種子 20261227；被控手臂使用標稱值
 - 誤差大小取自 Armstrong 1986 Table 4～6、A3，見[參數說明第 9 節](docs/dynamics/02_parameters.md)
-- **自訂假設**：各參數互相獨立，在 ±標示誤差內均勻分布。論文沒有說明分布與相關性
+- **自訂假設**：在 ±標示誤差內均勻分布，除手腕總質量外互相獨立。論文沒有說明分布與相關性
+- **手腕總質量限制**：link 4～6 的質量總和須在 1.24 ± 0.0224 kg 內（Table 4 Detached Wrist 的量測誤差 0.01 kg + 1%）。論文的手腕沒有拆開，三個質量是由總質量與外形估計，各標 ±25%
+- 原文印為 **2.24 kg**，本專案判斷是 1.24 的誤植：6.04 − 4.80 = 1.24，link 4～6 總和為 1.25，Table 5 的質心也只與 1.24 相符（[詳細理由](docs/dynamics/02_parameters.md)）
 
 腕心誤差（mm），3000 組的中位數／第 95 百分位／最差值：
 
 | 有誤差的參數 | P1 運動 RMS | P2 運動 RMS | P2 穩態 |
 |---|---|---|---|
-| 全部 | 9.38／23.3／24.9 | 1.23／3.04／5.21 | 1.07／3.44／5.94 |
-| 只有質量 | 9.38／23.4／24.7 | 1.02／2.95／5.10 | 0.915／3.32／5.25 |
+| 全部 | 9.43／23.2／24.3 | 0.546／1.13／2.25 | 0.383／1.03／2.27 |
 | 只有質心 | 9.41／23.1／24.3 | 0.357／0.758／1.31 | 0.358／0.934／1.60 |
 | 只有馬達慣性 | 不受影響 | 0.321／0.849／1.57 | ≈0 |
+| 只有質量 | 9.42／23.2／23.8 | 0.164／0.443／0.841 | 0.155／0.509／1.06 |
 | 只有連桿慣性 | 不受影響 | 0.035／0.091／0.17 | ≈0 |
+| 對照：全部，質量獨立抽樣 | 9.38／23.3／24.9 | 1.23／3.04／5.21 | 1.07／3.44／5.94 |
+| 對照：只有質量，獨立抽樣 | 9.38／23.4／24.7 | 1.02／2.95／5.10 | 0.915／3.32／5.25 |
 
-- P2 的運動 RMS 在 3000 組中全部小於 P1；穩態兩者相同
-- 影響排名（P2 腕心運動）：質量 > 質心 > 馬達慣性 > 連桿慣性，與圖 10 相同
-- **換成六軸合計的關節誤差，第 2、3 名對調**：質量 0.048° > 馬達慣性 0.031° > 質心 0.019° > 連桿慣性 0.002°
-- 排名同時反映參數的敏感度與論文標示誤差的大小
+對照組是原本的抽樣，link 4～6 的質量各自獨立，總和會在 0.98～1.49 kg 之間變動。
+
+- P2 的運動 RMS 在 3000 組中全部小於 P1，對照組也是；穩態兩者相同
+
+P2 的影響排名（中位數）：
+
+| 指標 | 限制手腕總質量 | 對照：獨立抽樣 |
+|---|---|---|
+| 腕心運動 | 質心 > 馬達慣性 > 質量 > 連桿慣性 | 質量 > 質心 > 馬達慣性 > 連桿慣性 |
+| 腕心穩態 | 質心 > 質量（其餘 ≈0） | 質量 > 質心（其餘 ≈0） |
+| 六軸合計運動 | 馬達慣性 > 質心 > 質量 > 連桿慣性 | 質量 > 馬達慣性 > 質心 > 連桿慣性 |
+
+- **加上限制後，質量由第 1 名降到第 3 名**，P2 的運動誤差中位數由 1.23 降到 0.546 mm
+- 質心與馬達慣性的腕心運動誤差相近（0.357 與 0.321 mm）
+- 這和圖 10（質量第 1）不矛盾：圖 10 是四類都錯 20%；圖 12 的質量誤差小很多，link 2、3 約 1%，手腕總和約 2%
 
 ![圖 12](results/fig12_parameter_uncertainty.png)
 
@@ -347,7 +363,7 @@ cd ~/puma560_ws && source /opt/ros/humble/setup.bash && colcon build && source i
 | 圖 7 與整合驗收 | `tools/integration_check/run.sh` |
 | 圖 8 與重力補償驗收 | `python3 tools/gravity_check/run.py` |
 | 圖 9～11（約 26 分鐘） | `python3 src/puma560_teaching_gui/scripts/robustness_experiments.py` |
-| 圖 12、13（約 9 分鐘） | `python3 src/puma560_teaching_gui/scripts/uncertainty_experiments.py` |
+| 圖 12、13（約 13 分鐘） | `python3 src/puma560_teaching_gui/scripts/uncertainty_experiments.py` |
 | 教學 GUI | `ros2 launch puma560_gazebo teaching.launch.py` |
 
 ## 14. 數據檔
@@ -361,7 +377,7 @@ cd ~/puma560_ws && source /opt/ros/humble/setup.bash && colcon build && source i
 | [`table2_robustness.csv`](results/table2_robustness.csv) | 延伸實驗 1500 組模擬 |
 | [`table3_robustness_summary.csv`](results/table3_robustness_summary.csv) | 延伸實驗統計 |
 | [`robustness_trajectories.csv`](results/robustness_trajectories.csv) | 30 條隨機軌跡 |
-| [`table4_uncertainty.csv`](results/table4_uncertainty.csv) | 文獻誤差抽樣 24000 組模擬 |
+| [`table4_uncertainty.csv`](results/table4_uncertainty.csv) | 文獻誤差抽樣 36000 組模擬（含對照組，名稱為 `all_free`、`mass_free`） |
 | [`table5_uncertainty_summary.csv`](results/table5_uncertainty_summary.csv) | 抽樣統計 |
 | [`uncertainty_tolerances.csv`](results/uncertainty_tolerances.csv) | 每個參數的標稱值與標示誤差 |
 | [`table6_friction.csv`](results/table6_friction.csv) | 摩擦實驗 720 組模擬 |
@@ -372,3 +388,5 @@ cd ~/puma560_ws && source /opt/ros/humble/setup.bash && colcon build && source i
 - Armstrong, B.; Khatib, O.; Burdick, J. "The Explicit Dynamic Model and Inertial Parameters of the PUMA 560 Arm," *ICRA* 1986, pp. 510–518. DOI 10.1109/ROBOT.1986.1087644（慣性參數）
 - Craig, J. J. *Introduction to Robotics*, 4th ed.（修正式 DH、Jacobian、Newton–Euler、軌跡）
 - Pham, P.C.N.; Phung, T.C. *Automation* 2026, 7(6), 223. https://doi.org/10.3390/automation7060223（相同 PD 增益、逐層增加前饋的實驗設計）
+- Cinaslı, S.; Deniz, M.; Çetin, K. "Comparative Analysis of Robust, Adaptive, and Neural Network Control of a PUMA 560 Robot Manipulator under Payload Variation," *Journal of Artificial Intelligence and Data Science* 2026, 6(1), 76–95. https://dergipark.org.tr/tr/download/article-file/6077708（同一手臂的近期研究；只供對照，未採用其參數或公式）
+- Gaz, C.; Cognetti, M.; Oliva, A.; Robuffo Giordano, P.; De Luca, A. "Dynamic Identification of the Franka Emika Panda Robot With Retrieval of Feasible Parameters Using Penalty-Based Optimization," *IEEE Robotics and Automation Letters* 2019, 4(4), 4147–4154. DOI 10.1109/LRA.2019.2931248（現代的動力學參數辨識方法；只作背景，未實作）
