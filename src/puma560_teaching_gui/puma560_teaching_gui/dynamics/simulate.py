@@ -34,23 +34,36 @@ def free_swing(model, q0, qd0, duration, h):
 
 
 class TrackingResult:
-    """追蹤模擬的時間歷程與指標。角度誤差以度、末端位置誤差以 mm 表示。"""
+    """追蹤模擬的時間歷程與指標。角度誤差以度、位置誤差以 mm 表示。
+
+    tip_* 指標都是腕心（{6} 原點）的位置誤差，不受關節 4～6 影響；
+    固定在 {6} 上其他點（例如負載）的誤差用 point_metrics() 計算。"""
 
     def __init__(self, robot, traj, t, q, qd, tau, steady_window):
         self.t, self.q, self.qd, self.tau, self.T = t, q, qd, tau, traj.T
         self.q_des = np.array([traj(tk)[0] for tk in t])
         self.err_deg = np.degrees(self.q_des - q)
-        self.tip_err_mm = 1000 * np.array(
-            [np.linalg.norm(robot.fk(a)[:3, 3] - robot.fk(b)[:3, 3])
-             for a, b in zip(self.q_des, q)])
-        move = t <= traj.T + 1e-9                      # 運動中
-        rest = t >= t[-1] - steady_window - 1e-9       # 停留的最後一段
+        self.robot = robot
+        self.tip_err_mm = self.point_error_mm((0.0, 0.0, 0.0))
+        self._move = move = t <= traj.T + 1e-9                      # 運動中
+        self._rest = rest = t >= t[-1] - steady_window - 1e-9       # 停留的最後一段
         self.metrics = {
             'tip_rms': _rms(self.tip_err_mm[move]), 'tip_max': float(self.tip_err_mm[move].max()),
             'tip_steady': float(self.tip_err_mm[rest].mean()),
             'joint_rms': _rms(self.err_deg[move]), 'joint_max': np.abs(self.err_deg[move]).max(axis=0),
             'joint_steady': np.abs(self.err_deg[rest]).mean(axis=0),
             'tau_max': np.abs(tau).max(axis=0)}
+
+    def point_error_mm(self, p):
+        """固定在 {6} 上的點 p（以 {6} 表示，m）的位置誤差歷程（mm）。"""
+        p = np.r_[np.asarray(p, dtype=float), 1.0]
+        return 1000 * np.array([np.linalg.norm(((self.robot.fk(a) - self.robot.fk(b)) @ p)[:3])
+                                for a, b in zip(self.q_des, self.q)])
+
+    def point_metrics(self, p):
+        """點 p 的 (運動 RMS, 運動最大, 穩態) 位置誤差（mm）。"""
+        e = self.point_error_mm(p)
+        return _rms(e[self._move]), float(e[self._move].max()), float(e[self._rest].mean())
 
 
 def _rms(x):
@@ -85,7 +98,7 @@ def run_case(cfg, kind, q0, qf, T, scale=1.0, payload=0.0, period_factor=1, subs
              progress=None):
     """依 simulation_params.yaml 的設定 cfg 跑一組模擬；實驗腳本與 GUI 共用。
 
-    scale：控制器模型的質量與連桿慣性倍率；payload：真實手臂末端的負載（kg），控制器不知道。
+    scale：控制器模型的質量與連桿慣性倍率；payload：真實手臂 {6} 上的負載（kg），控制器不知道。
     回傳 (TrackingResult 或 None, 真實手臂的模型)。
     """
     ct = cfg['control']

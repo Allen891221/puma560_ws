@@ -122,7 +122,7 @@ colcon test && colcon test-result --verbose
 
 - `test_kinematics.py`：指示中的全零姿態、練習題姿態、(90,0,−90,0,0,0)，以及 100 組隨機姿態的 RᵀR = I、det R = +1
 - `test_ik.py`：第 5 節第 5 項，1000 組隨機姿態 × 8 組解代回 FK（誤差 < 1e-6），且原本的角度一定在 8 組解之中；另外測試手腕翻轉關係、奇異姿態、無解與關節範圍
-- `test_jacobian.py`、`test_rne_2link.py`、`test_dynamics_params.py`、`test_dynamics.py`、`test_trajectory.py`、`test_control.py`、`test_robustness.py`：Jacobian、Newton–Euler、慣性參數、六軸動力學、軌跡與控制器、延伸實驗
+- `test_jacobian.py`、`test_rne_2link.py`、`test_dynamics_params.py`、`test_dynamics.py`、`test_trajectory.py`、`test_control.py`、`test_robustness.py`、`test_uncertainty.py`：Jacobian、Newton–Euler、慣性參數、六軸動力學、軌跡與控制器、延伸實驗
 - `test_self_collision.py`：碰撞判斷與獨立的線性規劃方法比較，並檢查教學姿態與 8 組 IK 解
 - `test_gui_tabs.py`、`test_gui_playback.py`：離屏操作 GUI，不需要 Gazebo
 - `test_urdf_matches_dh.py`：把 xacro 展開成 URDF，**只依 URDF 規則**（origin → rpy → 繞 axis 轉）連乘 joint，在 202 組姿態下逐一比對 {1}～{6} 都等於 DH 公式
@@ -199,6 +199,15 @@ python3 src/puma560_teaching_gui/scripts/robustness_experiments.py
 ```
 
 加上 `--plot-only` 可由既有的 CSV 直接重畫。檢查結果見 [`robustness_checks.md`](results/robustness_checks.md)。
+
+文獻誤差抽樣與庫倫摩擦（圖 12、13，沿用同樣 30 條軌跡，約 9 分鐘；同樣支援 `--plot-only`）：
+
+```bash
+source install/setup.bash
+python3 src/puma560_teaching_gui/scripts/uncertainty_experiments.py
+```
+
+檢查結果見 [`uncertainty_checks.md`](results/uncertainty_checks.md)。抽樣分布是自訂假設，摩擦是以 break-away torque 近似，說明在 [`02_parameters.md`](docs/dynamics/02_parameters.md) 第 9 節。
 
 ### 重力補償驗證（獨立的動力學模式）
 

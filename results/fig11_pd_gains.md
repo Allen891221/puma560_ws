@@ -15,7 +15,7 @@ python3 src/puma560_teaching_gui/scripts/robustness_experiments.py
 - 起終點在 `joint_limits.yaml` 的 real 範圍內均勻抽樣（該範圍未對照原廠手冊）；淘汰最大速度超過 3 rad/s 的 113 條、會自我碰撞的 40 條
 - 所有軌跡共用同一組 PD 增益：階段 6 起點姿態的 Kp = 100·M_ii、Kv = 20·M_ii
 - 控制器模型與手臂使用相同方程式結構，沒有摩擦、感測雜訊、馬達延遲與力矩上限
-- 末端指 {6} 原點，不受關節 4～6 的誤差影響；六軸合計的關節誤差見 `table2_robustness.csv`
+- 腕心指 {6} 原點，不受關節 4～6 的誤差影響；六軸合計的關節誤差見 `table2_robustness.csv`
 - Kp 乘 0.5、1、2 時，Kv 分別乘 √0.5、1、√2，阻尼比不變
 - 點為中位數，誤差線為四分位範圍；模型誤差為質量與連桿慣性同乘
 

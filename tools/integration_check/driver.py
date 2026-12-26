@@ -113,7 +113,7 @@ def main():
         dev = np.degrees(max(gz_err))
         check('%s：Gazebo 手臂沿模擬軌跡移動（偏離 < 0.5°）' % name, dev < 0.5, '最大偏離 %.4f°' % dev)
         pos = 1000 * np.linalg.norm(node.lookup_06()[:3, 3] - w.robot.fk(r.q[-1])[:3, 3])
-        check('%s：Gazebo 末端與模擬最後姿態的 FK 相差 < 0.1 mm' % name, pos < 0.1, '%.6f mm' % pos)
+        check('%s：Gazebo 腕心與模擬最後姿態的 FK 相差 < 0.1 mm' % name, pos < 0.1, '%.6f mm' % pos)
         check('%s：結束後拉桿同步、①② 為綠色' % name,
               np.abs(np.array(w.q_rad()) - r.q[-1]).max() < 1e-12 and spin(5, green))
         m = r.metrics
@@ -137,7 +137,7 @@ def main():
              '以原本的 `teaching.launch.py` 啟動 Gazebo（無視窗），操作已安裝的 GUI。', '',
              '| 項目 | 結果 | 數值 |', '|---|---|---|']
     lines += ['| %s | %s | %s |' % (n, '通過' if ok else '**未通過**', x) for n, ok, x in checks]
-    lines += ['', '## 播放的兩組軌跡', '', '| 設定 | 模擬末端運動 RMS (mm) | 模擬末端穩態誤差 (mm) | Gazebo 與模擬終點差 (mm) |',
+    lines += ['', '## 播放的兩組軌跡', '', '| 設定 | 模擬腕心運動 RMS (mm) | 模擬腕心穩態誤差 (mm) | Gazebo 與模擬終點差 (mm) |',
               '|---|---|---|---|'] + ['| %s | %.4g | %.4g | %.2g |' % r for r in rows]
     lines += ['', '> Gazebo 只重現 Python 模擬算出的關節位置，不是由 Gazebo 計算力矩；此驗收檢查的是播放是否忠實。', '',
               '圖 7（`fig7_integration.png`）：左為教學 GUI 的「軌跡與控制」分頁，右為同一時刻的 Gazebo 場景相機影像。', '']

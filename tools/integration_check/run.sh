@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 階段 7 整合驗收：用原本的 teaching.launch.py 啟動 Gazebo，自動操作教學 GUI 走完
-#   手動輸入 ⁰₆T → 8 組 IK → 選一組 → 計算 → 播放 → 比對 Gazebo 末端位置
+#   手動輸入 ⁰₆T → 8 組 IK → 選一組 → 計算 → 播放 → 比對 Gazebo 腕心位置
 #
 #   tools/integration_check/run.sh      # 約 1 分鐘；不會開啟視窗
 #

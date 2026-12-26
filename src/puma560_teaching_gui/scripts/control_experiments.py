@@ -22,8 +22,12 @@ def run(job):
     """job = (控制器, 軌跡時間, 模型倍率, 負載 kg, 控制週期倍率, substeps)"""
     kind, T, scale, payload, period_factor, substeps = job
     tr = CFG['trajectory']
-    return run_case(CFG, kind, np.radians(tr['start_deg']), np.radians(tr['end_deg']), T, scale,
-                    payload, period_factor, substeps)[0]
+    r = run_case(CFG, kind, np.radians(tr['start_deg']), np.radians(tr['end_deg']), T, scale,
+                 payload, period_factor, substeps)[0]
+    # 負載點：負載所在的位置，會受關節 4～6 的誤差影響
+    r.metrics.update(zip(('load_rms', 'load_max', 'load_steady'),
+                         r.point_metrics(CFG['experiments']['payload_position'])))
+    return r
 
 
 def all_jobs(durations, scales, payloads, base):
@@ -60,11 +64,13 @@ def main():
         for exp, s, p in cases:
             for k in KINDS:
                 x = get(k, T, s, p).metrics
-                rows.append([exp, T, s, p, k, x['tip_rms'], x['tip_max'], x['tip_steady']]
+                rows.append([exp, T, s, p, k, x['tip_rms'], x['tip_max'], x['tip_steady'],
+                             x['load_rms'], x['load_max'], x['load_steady']]
                             + [float(v) for key in ('joint_rms', 'joint_max', 'joint_steady', 'tau_max')
                                for v in x[key]])
     save_csv('table1_metrics.csv', ['實驗', '軌跡時間 (s)', '模型倍率', '負載 (kg)', '控制器',
-                                    '末端運動 RMS (mm)', '末端運動最大 (mm)', '末端穩態 (mm)']
+                                    '腕心運動 RMS (mm)', '腕心運動最大 (mm)', '腕心穩態 (mm)',
+                                    '負載點運動 RMS (mm)', '負載點運動最大 (mm)', '負載點穩態 (mm)']
              + ['關節%d %s' % (j, n) for n in ('運動 RMS (°)', '運動最大 (°)', '穩態 (°)', '最大力矩 (N·m)')
                 for j in range(1, 7)], rows)
 
@@ -149,15 +155,21 @@ def main():
         ax.set_title('%g 秒軌跡' % T, loc='left')
         ax.set_xlabel('時間 (s)')
         ax.set_ylim(1e-5, 1e3)
-    axes[0].set_ylabel('末端位置誤差 (mm，對數軸)')
+    axes[0].set_ylabel('腕心位置誤差 (mm，對數軸)')
     fig.legend(*axes[0].get_legend_handles_labels(), loc='outside upper center', ncol=4,
                columnspacing=1.2, handlelength=2.6)
-    save_figure(fig, 'fig3_tracking_error', '圖 3：模型正確時四種控制器的末端追蹤誤差',
-                common + ['末端指 {6} 原點；小於 1e-5 mm 的值畫在底線'],
+    save_figure(fig, 'fig3_tracking_error', '圖 3：模型正確時四種控制器的腕心追蹤誤差',
+                common + ['腕心指 {6} 原點，不受關節 4～6 的誤差影響；小於 1e-5 mm 的值畫在底線'],
                 ['%g 秒：運動中 RMS 為 ' % T + '、'.join('%s %.3g mm' % (k, m('tip_rms', k, T))
                                                   for k in KINDS) for T in Ts]
                 + ['%g 秒：穩態誤差為 ' % T + '、'.join('%s %.3g mm' % (k, m('tip_steady', k, T))
-                                                 for k in KINDS) for T in Ts])
+                                                 for k in KINDS) for T in Ts]
+                + ['%g 秒：P2 的運動 RMS，控制週期 1 ms 為 %.3g mm、0.5 ms 為 %.3g mm（%.2f 倍）；'
+                   '控制週期不變、只減半積分步長則為 %.3g mm。所以 P2 在模型正確時的殘差主要來自控制週期'
+                   '（每個週期內力矩固定），不是模型誤差或積分誤差'
+                   % (T, m('tip_rms', 'P2', T), m('tip_rms', 'P2', T, half=0.5),
+                      m('tip_rms', 'P2', T, half=0.5) / m('tip_rms', 'P2', T),
+                      m('tip_rms', 'P2', T, sub=2 * base)) for T in Ts])
 
     fig, axes = plt.subplots(1, 2, figsize=(WIDTH, 3.1), sharey=True)
     pct = [100 * (s - 1) for s in scales]
@@ -171,17 +183,18 @@ def main():
         ax.set_xlabel('控制器模型的誤差 (%)')
     # 兩圖共用縱軸，範圍要涵蓋兩圖全部的值
     axes[0].set_ylim(0, 1.08 * max(max(r[2:5]) for r in tol))
-    axes[0].set_ylabel('末端運動 RMS 誤差 (mm)')
+    axes[0].set_ylabel('腕心運動 RMS 誤差 (mm)')
     fig.legend(*axes[0].get_legend_handles_labels(), loc='outside upper center', ncol=3)
-    save_figure(fig, 'fig4_model_error', '圖 4：模型誤差對末端運動誤差的影響', common + [
+    save_figure(fig, 'fig4_model_error', '圖 4：模型誤差對腕心運動誤差的影響', common + [
         '控制器模型的質量與連桿慣性同乘 %s；質心、馬達慣性不變' % scales,
         'P0 不使用模型，所以是水平線；數值見 `tolerance.csv`'],
         ['%g 秒、誤差 %+d%%：P0 %.3g、P1 %.3g、P2 %.3g mm；P2 優於 P1：%s；P1 優於 P0：%s'
          % (r[0], r[1], r[2], r[3], r[4], r[8], r[9]) for r in tol])
 
-    fig, axes = plt.subplots(1, 2, figsize=(WIDTH, 3.2))
-    w = 0.2
-    panels = [('末端位置（{6} 原點）', '穩態誤差 (mm)', lambda x: x['tip_steady']),
+    fig, axes = plt.subplots(1, 3, figsize=(WIDTH, 3.0))
+    w = 0.21
+    panels = [('腕心（{6} 原點）', '穩態誤差 (mm)', lambda x: x['tip_steady']),
+              ('負載點', '穩態誤差 (mm)', lambda x: x['load_steady']),
               ('關節 5', '穩態誤差 (°)', lambda x: x['joint_steady'][4])]
     for ax, (title, ylabel, pick) in zip(axes, panels):
         for i, k in enumerate(KINDS):
@@ -191,7 +204,7 @@ def main():
                    edgecolor='white', linewidth=0, label=NAMES[k])
             for a, b in zip(x, v):
                 ax.annotate('%.1f' % b if b >= 0.05 else '≈0', (a, b), (0, 2),
-                            textcoords='offset points', ha='center', fontsize=6.5)
+                            textcoords='offset points', ha='center', fontsize=5.3)
         ax.set_title(title, loc='left')
         ax.set_xticks(range(len(payloads)), ['%g' % p for p in payloads])
         ax.set_xlabel('未知負載質量 (kg)')
@@ -202,10 +215,11 @@ def main():
                columnspacing=1.2)
     save_figure(fig, 'fig5_payload', '圖 5：未知負載對穩態誤差的影響', common + [
         '負載為點質量，位於 {6} 的 %s m；控制器不知道負載' % ex['payload_position'],
-        '末端位置取 {6} 原點（腕心），關節 4～6 的偏轉不會改變它，所以另外畫出關節 5 的誤差',
+        '腕心（{6} 原點）不受關節 4～6 偏轉影響；負載點會，所以兩者分開畫，並附關節 5 的誤差',
         '圖中為 %g 秒軌跡；1 秒與 2 秒的穩態誤差幾乎相同（見 `acceptance_stage6.md`）' % Ts[0]],
-        ['%g kg：' % p + '、'.join('%s %.3g mm' % (k, m('tip_steady', k, Ts[0], 1.0, p)) for k in KINDS)
-         for p in payloads]
+        ['%g kg：%s%s ' % (p, where, name) + '、'.join('%s %.3g mm' % (k, m(key + tail, k, Ts[0], 1.0, p)) for k in KINDS)
+         for p in payloads for key, where in (('tip', '腕心'), ('load', '負載點'))
+         for tail, name in (('_rms', '運動 RMS'), ('_steady', '穩態誤差'))]
         + ['%g kg：關節 5 穩態誤差 ' % p + '、'.join(
             '%s %.3g°' % (k, get(k, Ts[0], 1.0, p).metrics['joint_steady'][4]) for k in KINDS)
            for p in payloads])

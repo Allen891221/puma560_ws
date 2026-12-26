@@ -514,7 +514,7 @@ class ControlTab(_ScrollTab):
                                      np.abs(self.result.qd).max(axis=0)]):
                 for c, v in enumerate(row):
                     self.res_table.item(r, c).setText(_num(v, '%.2f' if r == 0 else '%.4f'))
-            self.sum_lab.setText('末端位置誤差：運動 RMS %.3f mm、最大 %.3f mm、穩態 %.3f mm'
+            self.sum_lab.setText('腕心位置誤差：運動 RMS %.3f mm、最大 %.3f mm、穩態 %.3f mm'
                                  % (m['tip_rms'], m['tip_max'], m['tip_steady']))
             problem = self.play_problem()
             self._message(problem or '計算完成（終點：%s），可以播放。' % self.result_goal, error=bool(problem))

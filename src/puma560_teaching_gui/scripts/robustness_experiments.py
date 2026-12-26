@@ -38,7 +38,7 @@ STYLE = {'P0': (BLUE, '-', 'o'), 'P1': (ORANGE, '--', 's'), 'P2': (AQUA, '-.', '
 METRICS = ['tip_rms', 'tip_max', 'tip_steady', 'joint_rms', 'joint_steady', 'end_speed'] + \
           ['tau%d' % j for j in range(1, 7)]
 HEADER = ['控制器', '出錯的參數', '模型誤差 (%)', 'Kp 倍率', '控制週期倍率', '軌跡編號',
-          '末端運動 RMS (mm)', '末端運動最大 (mm)', '末端穩態 (mm)', '六軸合計運動 RMS (°)',
+          '腕心運動 RMS (mm)', '腕心運動最大 (mm)', '腕心穩態 (mm)', '六軸合計運動 RMS (°)',
           '六軸合計穩態 (°)', '結束時最大關節速度 (°/s)'] + ['關節%d 最大力矩 (N·m)' % j for j in range(1, 7)]
 
 
@@ -146,13 +146,13 @@ def main():
               % (MAX_SPEED, last['抽樣時累計淘汰：超速'], last['抽樣時累計淘汰：自撞']),
               '所有軌跡共用同一組 PD 增益：階段 6 起點姿態的 Kp = 100·M_ii、Kv = 20·M_ii',
               '控制器模型與手臂使用相同方程式結構，沒有摩擦、感測雜訊、馬達延遲與力矩上限',
-              '末端指 {6} 原點，不受關節 4～6 的誤差影響；六軸合計的關節誤差見 `%s`' % CSV]
+              '腕心指 {6} 原點，不受關節 4～6 的誤差影響；六軸合計的關節誤差見 `%s`' % CSV]
 
     # ================= 統計表 =================
     rows = []
 
     def table(exp, kind, param, pct, gain):
-        for key, name in (('tip_rms', '末端運動 RMS (mm)'), ('tip_steady', '末端穩態 (mm)'),
+        for key, name in (('tip_rms', '腕心運動 RMS (mm)'), ('tip_steady', '腕心穩態 (mm)'),
                           ('joint_rms', '六軸合計運動 RMS (°)'), ('joint_steady', '六軸合計穩態 (°)')):
             x = get(key, kind, param, pct, gain)
             row = [exp, kind, PARAMS.get(param, '質量與連桿慣性'), pct, gain, name] + [float(v) for v in stats(x)]
@@ -190,7 +190,7 @@ def main():
             b['boxes'][0].set_label({'P0': 'P0 PD', 'P1': 'P1 PD＋重力前饋', 'P2': 'P2 PD＋完整前饋'}[k])
         ax.set_xticks(range(5), ['%+d' % e if e else '0' for e in levels])
         ax.set_xlabel('質量與連桿慣性的誤差 (%)')
-        ax.set_ylabel('末端誤差 (mm)')
+        ax.set_ylabel('腕心誤差 (mm)')
         ax.set_title(title, loc='left')
         ax.set_ylim(bottom=0)
         ax.grid(axis='x', visible=False)
@@ -202,7 +202,10 @@ def main():
             '%s %.3g［%.3g～%.3g］%.3g mm' % ((k,) + tuple(np.array(stats(x))[[1, 0, 2, 3]]))
             for k, x in zip(KINDS, (a, b, c)))
             + '。P2 優於 P1：%d/%d 條；P1 優於 P0：%d/%d 條' % ((c < b).sum(), N_TRAJ, (b < a).sum(), N_TRAJ))
-    save_figure(fig, 'fig9_random_trajectories', '圖 9：30 條隨機軌跡的末端誤差分布',
+    a, b = get('tip_rms', 'P2')[:N_CONV], get('tip_rms', 'P2', half=0.5)
+    facts.append('模型正確時，P2 的殘差在控制週期由 1 ms 減為 0.5 ms 後變為 %.3f～%.3f 倍（前 %d 條軌跡），'
+                 '所以殘差主要來自控制週期（每個週期內力矩固定）' % ((b / a).min(), (b / a).max(), N_CONV))
+    save_figure(fig, 'fig9_random_trajectories', '圖 9：30 條隨機軌跡的腕心誤差分布',
                 common + ['方塊為四分位範圍，黑線為中位數，上下線到最小值與最差值'], facts, COMMAND)
 
     # ================= 圖 10 =================
@@ -218,7 +221,7 @@ def main():
             ax.set_title('%s：%s' % (k, title), loc='left')
             ax.set_xticks(levels, ['%+d' % e if e else '0' for e in levels])
             ax.set_ylim(bottom=0)
-        axes[r][0].set_ylabel('末端誤差 (mm)')
+        axes[r][0].set_ylabel('腕心誤差 (mm)')
     for ax in axes[1]:
         ax.set_xlabel('單一類參數的誤差 (%)')
     fig.legend(*axes[0][0].get_legend_handles_labels(), loc='outside upper center', ncol=4)
@@ -229,7 +232,7 @@ def main():
                 '%+d%% 為 %.3g' % (e, np.median(get('tip_rms', k, p, e))) for e in ERRORS)
                 + ' mm；穩態中位數 ' + '、'.join('%+d%% 為 %.3g' % (e, np.median(get('tip_steady', k, p, e)))
                                               for e in ERRORS) + ' mm')
-    save_figure(fig, 'fig10_parameter_sensitivity', '圖 10：四類參數分開出錯時的末端誤差', common + [
+    save_figure(fig, 'fig10_parameter_sensitivity', '圖 10：四類參數分開出錯時的腕心誤差', common + [
         '點為中位數，誤差線為四分位範圍；為避免重疊，四類參數的橫軸位置略為錯開',
         '改質量時，對質心的慣性張量保持不變',
         '改質心時，ⁱP_Ci 以 {i} 原點為基準等比例縮放；原本為 0 的分量（例如 link 5）仍為 0',
@@ -247,7 +250,7 @@ def main():
             ax.set_title('%s，模型誤差 %s%%' % (title, '%+d' % e if e else '0'), loc='left', fontsize=8)
             ax.set_xticks(range(3), ['0.5', '1', '2'])
             ax.set_ylim(bottom=0)
-        axes[r][0].set_ylabel('末端誤差 (mm)')
+        axes[r][0].set_ylabel('腕心誤差 (mm)')
     for ax in axes[1]:
         ax.set_xlabel('Kp 倍率（Kv 乘 √倍率）')
     fig.legend(*axes[0][0].get_legend_handles_labels(), loc='outside upper center', ncol=3)
@@ -268,7 +271,7 @@ def main():
     checks = []
     for p in ('inertia', 'motor'):
         d = max(np.abs(get('tip_steady', 'P2', p, e) - get('tip_steady', 'P2')).max() for e in ERRORS)
-        checks.append(('只改%s時，P2 末端穩態誤差的變化 < %g mm' % (PARAMS[p], STEADY_TOL), d < STEADY_TOL,
+        checks.append(('只改%s時，P2 腕心穩態誤差的變化 < %g mm' % (PARAMS[p], STEADY_TOL), d < STEADY_TOL,
                        '30 條、4 種誤差中最大變化 %.3g mm（只改質量時為 %.3g mm）' % (
                            d, max(np.abs(get('tip_steady', 'P2', 'mass', e) - get('tip_steady', 'P2')).max()
                                   for e in ERRORS))))
